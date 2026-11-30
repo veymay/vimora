@@ -3527,8 +3527,12 @@ fn free_pcs_form(
 ) {
     /// The first seconds of a scan: answers are still coming.
     const SCANNING: f32 = 6.0;
-    let mut free = cx.hub.lock().unwrap().free_now();
-    free.sort_by_key(|f| f.1.label().to_lowercase());
+    let mut rows = cx.hub.lock().unwrap().scan_rows();
+    rows.sort_by_key(|r| r.info.label().to_lowercase());
+    let free: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state == crate::net::ScanState::Free)
+        .collect();
     let scanning = since < SCANNING;
     // One status row: what the scan is doing, "?" with the hint, and "scan again".
     let w = ui.available_width();
@@ -3573,7 +3577,7 @@ fn free_pcs_form(
         tr("VIMORA o'rnatilgan, lekin hali hech bir o'qituvchiga qo'shilmagan kompyuterlar shu yerda chiqadi. Kompyuter shu tarmoqda (Wi-Fi yoki LAN) bo'lishi kerak."),
     );
     ui.add_space(7.0);
-    if free.is_empty() {
+    if rows.is_empty() {
         // An empty list: a calm picture instead of a paragraph.
         ui.add_space(28.0);
         ui.vertical_centered(|ui| {
@@ -3589,70 +3593,83 @@ fn free_pcs_form(
         });
         return;
     }
+    use crate::net::ScanState;
+    let busy = rows.iter().any(|r| r.state != ScanState::Free);
+    if busy {
+        // Rows change on their own (joining → added → gone): keep the picture fresh.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(120));
+    }
     let w = ui.available_width();
     ui.spacing_mut().item_spacing.y = 0.0;
     Frame::none()
         .stroke(Stroke::new(1.0_f32, p.line))
         .show(ui, |ui| {
             ui.set_width(w);
-            for (i, (key, info, ip)) in free.iter().enumerate() {
+            for (i, row) in rows.iter().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 52.0), Sense::hover());
                 if i > 0 {
                     ui.painter()
                         .hline(r.x_range(), r.top(), Stroke::new(1.0_f32, p.line));
                 }
+                let dim = row.state != ScanState::Free;
                 ui.painter().text(
                     pos2(r.left() + 22.0, r.center().y),
                     Align2::CENTER_CENTER,
                     icons::MONITOR,
                     FontId::proportional(18.0),
-                    p.accent,
+                    if dim { p.faint } else { p.accent },
                 );
                 ui.painter().text(
                     pos2(r.left() + 44.0, r.center().y - 9.0),
                     Align2::LEFT_CENTER,
-                    info.label(),
+                    row.info.label(),
                     FontId::new(14.0, ui_kit::bold()),
-                    p.strong,
+                    if dim { p.muted } else { p.strong },
                 );
                 ui.painter().text(
                     pos2(r.left() + 44.0, r.center().y + 10.0),
                     Align2::LEFT_CENTER,
-                    format!("{} · {}", info.username, ip),
+                    format!("{} · {}", row.info.username, row.ip),
                     FontId::new(12.0, ui_kit::mono()),
                     p.muted,
                 );
                 let mut b = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(Rect::from_min_max(
-                            pos2(r.right() - 150.0, r.top()),
-                            r.max - vec2(10.0, 0.0),
+                            pos2(r.right() - 170.0, r.top()),
+                            r.max - vec2(12.0, 0.0),
                         ))
                         .layout(Layout::right_to_left(Align::Center)),
                 );
-                let joining = cx
-                    .hub
-                    .lock()
-                    .unwrap()
-                    .claiming
-                    .get(key)
-                    .is_some_and(|t| t.elapsed().as_secs() < 8);
-                if joining {
-                    // Told to join: it connects in a moment (and then leaves this list).
-                    egui::Spinner::new().size(16.0).color(p.accent).paint_at(
-                        &b,
-                        Rect::from_center_size(
-                            pos2(r.right() - 24.0, r.center().y),
-                            vec2(16.0, 16.0),
-                        ),
-                    );
-                    b.label(RichText::new(tr("Qo'shilmoqda…")).size(12.0).color(p.muted));
-                    b.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
-                } else if ui_kit::button(&mut b, Some(icons::PLUS), tr("Qo'shish"), Kind::Primary)
-                    .clicked()
-                {
-                    add.push(key.clone());
+                match row.state {
+                    ScanState::Free => {
+                        if ui_kit::button(&mut b, Some(icons::PLUS), tr("Qo'shish"), Kind::Primary)
+                            .clicked()
+                        {
+                            add.push(row.key.clone());
+                        }
+                    }
+                    ScanState::Joining => {
+                        // The text sits at the right edge, the spinner just before it.
+                        b.label(RichText::new(tr("Qo'shilmoqda…")).size(12.5).color(p.muted));
+                        b.add_space(6.0);
+                        b.add(egui::Spinner::new().size(14.0).color(p.accent));
+                    }
+                    ScanState::Joined => {
+                        b.label(
+                            RichText::new(tr("Qo'shildi"))
+                                .size(12.5)
+                                .strong()
+                                .color(p.success),
+                        );
+                        b.add_space(6.0);
+                        b.label(
+                            RichText::new(icons::CIRCLE_CHECK)
+                                .size(15.0)
+                                .color(p.success),
+                        );
+                    }
                 }
             }
         });
@@ -3666,22 +3683,7 @@ fn free_pcs_form(
         )
         .clicked()
     {
-        let busy: Vec<String> = {
-            let h = cx.hub.lock().unwrap();
-            free.iter()
-                .filter(|f| {
-                    h.claiming
-                        .get(&f.0)
-                        .is_some_and(|t| t.elapsed().as_secs() < 8)
-                })
-                .map(|f| f.0.clone())
-                .collect()
-        };
-        add.extend(
-            free.iter()
-                .map(|f| f.0.clone())
-                .filter(|k| !busy.contains(k)),
-        );
+        add.extend(free.iter().map(|f| f.key.clone()));
     }
 }
 

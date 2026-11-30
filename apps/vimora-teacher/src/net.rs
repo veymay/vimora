@@ -165,6 +165,9 @@ pub struct Hub {
     /// Free computers the teacher told to join ("Qo'shish"), and when: the list shows them as
     /// "joining" until they connect, instead of making them vanish.
     pub claiming: BTreeMap<String, Instant>,
+    /// Computers that just joined after being told to (shown "added" in the scan list for a
+    /// moment, then gone).
+    pub joined: BTreeMap<String, (Instant, vimora_core::StudentInfo, std::net::IpAddr)>,
     /// The network runtime, to let a command wait for room in a computer's queue.
     pub rt: Option<tokio::runtime::Handle>,
     /// Assignments collected in the current round: student id → number of files.
@@ -191,6 +194,7 @@ impl Hub {
             collected: BTreeMap::new(),
             free: BTreeMap::new(),
             claiming: BTreeMap::new(),
+            joined: BTreeMap::new(),
             rt: None,
             vimora_jobs: BTreeMap::new(),
             result_groups: Vec::new(),
@@ -613,9 +617,17 @@ async fn session(
         if std::env::var_os("VIMORA_AUTOADD").is_some() {
             claim(addr.ip(), &info.key(), cfg.read().unwrap().port);
         }
-        h.free
-            .insert(info.key(), (info, addr.ip(), Instant::now(), false));
-        h.repaint();
+        // A hello that was already on its way when the computer joined must not bring it back
+        // into the list.
+        let key = info.key();
+        let already = h.students.values().any(|s| s.info.key() == key)
+            || h.joined
+                .get(&key)
+                .is_some_and(|j| j.0.elapsed().as_secs() < 15);
+        if !already {
+            h.free.insert(key, (info, addr.ip(), Instant::now(), false));
+            h.repaint();
+        }
         return Ok(());
     }
     let StudentMsg::Hello {
@@ -734,8 +746,11 @@ async fn session(
                 s.kick.notify_one();
             }
         }
-        h.free.remove(&key);
-        h.claiming.remove(&key);
+        let was_listed = h.free.remove(&key).is_some() | h.claiming.remove(&key).is_some();
+        if was_listed {
+            h.joined
+                .insert(key.clone(), (Instant::now(), info.clone(), addr.ip()));
+        }
         h.next_id += 1;
         let id = h.next_id;
         h.students.insert(
@@ -1541,10 +1556,71 @@ impl Hub {
     pub fn free_now(&self) -> Vec<(String, vimora_core::StudentInfo, std::net::IpAddr)> {
         self.free
             .iter()
-            .filter(|(_, v)| v.2.elapsed() < Duration::from_secs(if v.3 { 180 } else { 20 }))
+            .filter(|(_, v)| v.2.elapsed() < Duration::from_secs(if v.3 { 180 } else { 30 }))
+            // One that is connected already is not waiting for anything.
+            .filter(|(k, _)| !self.students.values().any(|s| s.info.key() == **k))
+            .filter(|(k, _)| {
+                !self
+                    .claiming
+                    .get(*k)
+                    .is_some_and(|t| t.elapsed().as_secs() < 8)
+            })
             .map(|(k, v)| (k.clone(), v.0.clone(), v.1))
             .collect()
     }
+
+    /// The rows of the scan drawer: the free computers, the ones being added (a few seconds),
+    /// and the ones that just joined (shown "added" for a moment).
+    pub fn scan_rows(&self) -> Vec<ScanRow> {
+        let mut rows: Vec<ScanRow> = self
+            .free
+            .iter()
+            .filter(|(_, v)| v.2.elapsed() < Duration::from_secs(if v.3 { 180 } else { 30 }))
+            .filter(|(k, _)| !self.students.values().any(|s| s.info.key() == **k))
+            .map(|(k, v)| ScanRow {
+                key: k.clone(),
+                info: v.0.clone(),
+                ip: v.1,
+                state: if self
+                    .claiming
+                    .get(k)
+                    .is_some_and(|t| t.elapsed().as_secs() < 8)
+                {
+                    ScanState::Joining
+                } else {
+                    ScanState::Free
+                },
+            })
+            .collect();
+        for (k, (t, info, ip)) in &self.joined {
+            if t.elapsed().as_secs() < 3 && !rows.iter().any(|r| &r.key == k) {
+                rows.push(ScanRow {
+                    key: k.clone(),
+                    info: info.clone(),
+                    ip: *ip,
+                    state: ScanState::Joined,
+                });
+            }
+        }
+        rows
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ScanState {
+    /// Waiting to be added.
+    Free,
+    /// Told to join, not connected yet.
+    Joining,
+    /// Connected a moment ago.
+    Joined,
+}
+
+pub struct ScanRow {
+    pub key: String,
+    pub info: vimora_core::StudentInfo,
+    pub ip: std::net::IpAddr,
+    pub state: ScanState,
 }
 
 /// "Skanerlash": asks every computer on the network that belongs to no teacher to show itself.

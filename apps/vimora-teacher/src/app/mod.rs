@@ -440,8 +440,22 @@ impl TeacherApp {
                     machine_id: format!("demo-new-{i}"),
                 };
                 let ip = std::net::IpAddr::from([192, 168, 1, 60 + i as u8]);
-                h.free
-                    .insert(info.key(), (info, ip, std::time::Instant::now(), false));
+                let now = std::time::Instant::now();
+                // Later than now, so the states are still on show when the drawer is up.
+                let later = now + std::time::Duration::from_secs(4);
+                match i {
+                    // For the screenshots: one being added, one that has just joined.
+                    0 => {
+                        h.claiming.insert(info.key(), later);
+                        h.free.insert(info.key(), (info, ip, now, false));
+                    }
+                    1 => {
+                        h.joined.insert(info.key(), (later, info, ip));
+                    }
+                    _ => {
+                        h.free.insert(info.key(), (info, ip, now, false));
+                    }
+                }
             }
         }
         {
