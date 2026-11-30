@@ -831,7 +831,7 @@ async fn session(
         let tx = tx.clone();
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
                 if tx.send(TeacherMsg::Ping).await.is_err() {
                     break;
                 }
@@ -840,16 +840,22 @@ async fn session(
     };
 
     let mut net_tick = tokio::time::interval(Duration::from_secs(2));
+    let mut net_misses = 0u32;
     let result: Result<()> = async {
         loop {
             let read = loop {
                 tokio::select! {
-                    r = tokio::time::timeout(Duration::from_secs(7), read_msg(&mut rd)) => break r?,
+                    r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => break r?,
                     _ = kick.notified() => return Ok(()), // replaced by a newer session
                     // This computer's address is gone (another network): the session is dead.
                     _ = net_tick.tick() => {
                         if local_ip.is_some_and(|ip| !vimora_core::net::local_ip_exists(ip)) {
-                            bail!("the network changed");
+                            net_misses += 1;
+                            if net_misses >= 2 {
+                                bail!("the network changed");
+                            }
+                        } else {
+                            net_misses = 0;
                         }
                     }
                 }

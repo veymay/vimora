@@ -257,7 +257,36 @@ pub(super) async fn session(
         })
     };
 
+    // --- ordinary commands: also their own worker ------------------------------------------
+    // One slow command (a long block list, a service call that waits seconds) must not stop the
+    // read loop below from answering the teacher's pings: a teacher that hears nothing takes the
+    // computer for gone. They run one after another, in order (lock, then unlock …).
+    let (ctx_tx, mut crx) = mpsc::unbounded_channel::<Command>();
+    let cworker = {
+        let (wctx, wov, wstream, wtx) = (
+            Ctx::clone(ctx),
+            ov_tx.clone(),
+            stream_cfg.clone(),
+            tx.clone(),
+        );
+        tokio::spawn(async move {
+            while let Some(cmd) = crx.recv().await {
+                if let Some(res) = handle_command(cmd, &wctx, &wov, &wstream).await {
+                    let (ok, message) = match res {
+                        Ok(m) => (true, m),
+                        Err(e) => (false, format!("{e:#}")),
+                    };
+                    let _ = wtx.send(StudentMsg::CommandResult { ok, message }).await;
+                }
+                let st = wctx.state.lock().unwrap().status();
+                let _ = wtx.try_send(StudentMsg::Status(st));
+            }
+        })
+    };
+
     let mut net_tick = tokio::time::interval(Duration::from_secs(2));
+    // The address check needs two misses in a row (a list read in the middle of a change).
+    let mut net_misses = 0u32;
     // --- main read loop ----------------------------------------------------------------------
     let result: Result<()> = async {
         loop {
@@ -266,14 +295,19 @@ pub(super) async fn session(
             } else {
                 loop {
                     tokio::select! {
-                        r = tokio::time::timeout(Duration::from_secs(7), read_msg(&mut rd)) => {
+                        r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => {
                             break r.context("teacher timed out")?;
                         }
                         _ = goodbye.notified() => bail!("o'qituvchidan ajratildi"),
                         // The network changed under the session: it is dead, start looking again.
                         _ = net_tick.tick() => {
                             if local_ip.is_some_and(|ip| !vimora_core::net::local_ip_exists(ip)) {
-                                bail!("the network changed");
+                                net_misses += 1;
+                                if net_misses >= 2 {
+                                    bail!("the network changed");
+                                }
+                            } else {
+                                net_misses = 0;
                             }
                         }
                     }
@@ -324,14 +358,7 @@ pub(super) async fn session(
                     });
                 }
                 TeacherMsg::Command(cmd) => {
-                    if let Some(res) = handle_command(cmd, ctx, ov_tx, &stream_cfg).await {
-                        let (ok, message) = match res {
-                            Ok(m) => (true, m),
-                            Err(e) => (false, format!("{e:#}")),
-                        };
-                        let _ = tx.send(StudentMsg::CommandResult { ok, message }).await;
-                    }
-                    send_status(&tx);
+                    let _ = ctx_tx.send(cmd);
                 }
                 TeacherMsg::Privileged {
                     counter,
@@ -351,6 +378,7 @@ pub(super) async fn session(
     stop.store(true, Ordering::Relaxed);
     writer.abort();
     worker.abort();
+    cworker.abort();
     result
 }
 

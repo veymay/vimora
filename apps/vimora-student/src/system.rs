@@ -338,6 +338,53 @@ pub fn machine_id() -> String {
     ID.get_or_init(compute_machine_id).clone()
 }
 
+/// What to do about the computer's id (see [`choose_id`]).
+#[derive(Debug, PartialEq, Eq)]
+enum IdChoice {
+    /// The saved id stands, nothing to write.
+    Keep(String),
+    /// The saved id stands; the list of cards beside it changed: write the new list.
+    KeepRefresh(String),
+    /// A new id (a first run, or a disk cloned from another computer).
+    New(String),
+}
+
+/// The id is **sticky**: the list of cards can differ between runs (a USB adapter plugged in,
+/// Wi-Fi switched off, a dock, or the query came back empty while the system was busy), and an id
+/// that follows that list made one computer appear under two identities in the teacher. The
+/// computer is the same as long as its saved id is still one of its cards, or the cards cannot
+/// be read right now. Only an id that is no card of this machine (a cloned disk) is replaced.
+fn choose_id(
+    saved: Option<&(String, String)>,
+    physical: &[String],
+    fingerprint: &str,
+    legacy: &dyn Fn() -> String,
+) -> IdChoice {
+    if let Some((id, hw)) = saved.filter(|(id, _)| !id.is_empty()) {
+        if hw == fingerprint || physical.is_empty() {
+            return IdChoice::Keep(id.clone());
+        }
+        if physical.contains(id) {
+            return IdChoice::KeepRefresh(id.clone());
+        }
+        // Saved on other hardware: this disk was cloned onto a new computer.
+        return IdChoice::New(physical[0].clone());
+    }
+    let legacy = legacy();
+    IdChoice::New(match physical.first() {
+        // No physical card found: the old way.
+        None => legacy,
+        // First run of this version on a computer: keep the id it had, if that is a real card.
+        Some(first) => {
+            if physical.contains(&legacy) {
+                legacy
+            } else {
+                first.clone()
+            }
+        }
+    })
+}
+
 fn compute_machine_id() -> String {
     let physical = physical_macs();
     let fingerprint = physical.join(",");
@@ -352,31 +399,15 @@ fn compute_machine_id() -> String {
                 l.next().unwrap_or("").trim().to_string(),
             )
         });
-    if let Some((id, hw)) = &saved {
-        if !id.is_empty() && *hw == fingerprint {
-            return id.clone();
-        }
-    }
-    let legacy = legacy_mac();
-    let id = match (&saved, physical.first()) {
-        // No physical card found: the old way.
-        (_, None) => legacy,
-        // First run of this version on a computer: keep the id it had, if that is a real card.
-        (None, Some(first)) => {
-            if physical.contains(&legacy) {
-                legacy
-            } else {
-                first.clone()
-            }
-        }
-        // Saved on other hardware: this disk was cloned onto a new computer.
-        (Some(_), Some(first)) => first.clone(),
+    let (id, write) = match choose_id(saved.as_ref(), &physical, &fingerprint, &legacy_mac) {
+        IdChoice::Keep(id) => (id, false),
+        IdChoice::KeepRefresh(id) | IdChoice::New(id) => (id, true),
     };
-    if let Some(f) = file {
+    if let (true, Some(f)) = (write, file) {
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(f, format!("{id}\n{fingerprint}\n"));
+        let _ = vimora_core::fsutil::write_atomic(&f, format!("{id}\n{fingerprint}\n").as_bytes());
     }
     id
 }
@@ -734,5 +765,79 @@ pub fn cursor_kind() -> Option<u8> {
     #[cfg(not(windows))]
     {
         None
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+
+    fn macs(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+    fn saved(id: &str, hw: &str) -> Option<(String, String)> {
+        Some((id.to_string(), hw.to_string()))
+    }
+    const NO_LEGACY: &dyn Fn() -> String = &|| "legacy0".to_string();
+
+    #[test]
+    fn same_cards_keep_the_id() {
+        let p = macs(&["aa", "bb"]);
+        let s = saved("aa", "aa,bb");
+        assert_eq!(
+            choose_id(s.as_ref(), &p, "aa,bb", NO_LEGACY),
+            IdChoice::Keep("aa".into())
+        );
+    }
+
+    #[test]
+    fn an_extra_or_missing_card_does_not_change_who_the_computer_is() {
+        let s = saved("aa", "aa,bb");
+        // A USB adapter appeared.
+        assert_eq!(
+            choose_id(
+                s.as_ref(),
+                &macs(&["aa", "bb", "cc"]),
+                "aa,bb,cc",
+                NO_LEGACY
+            ),
+            IdChoice::KeepRefresh("aa".into())
+        );
+        // The second card is off.
+        assert_eq!(
+            choose_id(s.as_ref(), &macs(&["aa"]), "aa", NO_LEGACY),
+            IdChoice::KeepRefresh("aa".into())
+        );
+        // The query came back empty: the id must not change.
+        assert_eq!(
+            choose_id(s.as_ref(), &[], "", NO_LEGACY),
+            IdChoice::Keep("aa".into())
+        );
+    }
+
+    #[test]
+    fn a_cloned_disk_gets_its_own_id() {
+        // The saved id is a card of another machine.
+        let s = saved("zz", "zz");
+        assert_eq!(
+            choose_id(s.as_ref(), &macs(&["aa", "bb"]), "aa,bb", NO_LEGACY),
+            IdChoice::New("aa".into())
+        );
+    }
+
+    #[test]
+    fn first_run_prefers_the_old_id_when_it_is_a_real_card() {
+        assert_eq!(
+            choose_id(None, &macs(&["aa", "bb"]), "aa,bb", &|| "bb".to_string()),
+            IdChoice::New("bb".into())
+        );
+        assert_eq!(
+            choose_id(None, &macs(&["aa", "bb"]), "aa,bb", &|| "xx".to_string()),
+            IdChoice::New("aa".into())
+        );
+        assert_eq!(
+            choose_id(None, &[], "", NO_LEGACY),
+            IdChoice::New("legacy0".into())
+        );
     }
 }

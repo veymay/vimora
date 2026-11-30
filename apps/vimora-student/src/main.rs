@@ -146,6 +146,26 @@ fn log_file() -> Option<std::fs::File> {
         .ok()
 }
 
+/// The agent (the part in the student's session) has no console either: `agent.log` next to the
+/// student's own settings. Without it, "the computer keeps dropping out" can only be guessed at.
+fn agent_log_file() -> Option<std::fs::File> {
+    use std::io::IsTerminal;
+    if std::io::stderr().is_terminal() {
+        return None; // run by hand: the terminal is the log
+    }
+    let dir = dirs::config_dir()?.join("vimora");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("agent.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 512 * 1024) {
+        let _ = std::fs::rename(&path, dir.join("agent.old.log"));
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()
+}
+
 fn main() -> anyhow::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "info,wgpu=warn,eframe=warn".into());
@@ -153,7 +173,15 @@ fn main() -> anyhow::Result<()> {
         std::env::args().nth(1).as_deref(),
         Some("service" | "guard")
     );
-    match background.then(log_file).flatten() {
+    let is_agent = matches!(std::env::args().nth(1).as_deref(), None | Some("run"));
+    let sink = if background {
+        log_file()
+    } else if is_agent {
+        agent_log_file()
+    } else {
+        None
+    };
+    match sink {
         Some(f) => tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_ansi(false)
