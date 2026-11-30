@@ -1234,7 +1234,7 @@ impl TeacherApp {
             // The computer stays in the list as "joining" until it connects (or a while passes).
             if let Some((info, ip, _, _)) = h.free.get(&key).cloned() {
                 h.claiming.insert(key.clone(), Instant::now());
-                crate::net::claim(ip, &key, port);
+                crate::net::claim_retry(h.rt.clone(), self.hub.clone(), ip, key.clone(), port);
                 h.unpaired.remove(&key);
                 // Removed here before: welcome back.
                 self.cfg.write().unwrap().removed.remove(&key);

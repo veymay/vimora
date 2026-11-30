@@ -1636,12 +1636,48 @@ pub fn scan(teacher_port: u16) {
     }
 }
 
-/// "Take this computer": tells a free computer to join this teacher.
+/// "Take this computer": tells a free computer to join this teacher. One round: straight to the
+/// computer, and also to the network's broadcast addresses (only the computer with this key
+/// acts on it) — a computer whose address was just learned may not be reachable by unicast yet
+/// (ARP, a Wi-Fi power-save sleep), or a firewall may let one kind through and not the other.
 pub fn claim(ip: std::net::IpAddr, key: &str, teacher_port: u16) {
     let data = vimora_core::net::encode_claim(key, teacher_port);
     if let Ok(s) = std::net::UdpSocket::bind(("0.0.0.0", 0)) {
-        for _ in 0..3 {
+        let _ = s.set_broadcast(true);
+        for _ in 0..2 {
             let _ = s.send_to(&data, (ip, vimora_core::DISCOVERY_PORT));
         }
+        for b in vimora_core::net::broadcast_targets() {
+            let _ = s.send_to(&data, (b, vimora_core::DISCOVERY_PORT));
+        }
     }
+}
+
+/// [`claim`] again and again (every 0.7 s, up to 10 s) until the computer is connected: a single
+/// datagram that gets lost used to mean "never joins".
+pub fn claim_retry(
+    rt: Option<tokio::runtime::Handle>,
+    hub: SharedHub,
+    ip: std::net::IpAddr,
+    key: String,
+    port: u16,
+) {
+    claim(ip, &key, port);
+    let Some(rt) = rt else { return };
+    rt.spawn(async move {
+        for _ in 0..14 {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let joined = hub
+                .lock()
+                .unwrap()
+                .students
+                .values()
+                .any(|s| s.info.key() == key);
+            if joined {
+                return;
+            }
+            let k = key.clone();
+            let _ = tokio::task::spawn_blocking(move || claim(ip, &k, port)).await;
+        }
+    });
 }

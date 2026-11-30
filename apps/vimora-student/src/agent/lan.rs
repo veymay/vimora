@@ -107,6 +107,8 @@ pub(super) fn take_claim() -> Option<String> {
     let mut h = HEARD.lock().unwrap();
     while let Some((t, addr)) = h.claims.pop_front() {
         if t.elapsed() < Duration::from_secs(10) {
+            // The teacher repeats a claim until we are in: the copies are one claim.
+            h.claims.clear();
             return Some(addr);
         }
     }
