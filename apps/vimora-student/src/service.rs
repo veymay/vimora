@@ -250,6 +250,8 @@ async fn serve(pairing: Pairing) -> Result<()> {
         });
     }
     std::thread::spawn(ensure_updater_tasks);
+    // The teacher's calls (beacons, "scan", "join me") must get in.
+    std::thread::spawn(open_discovery_port);
     crate::power::keep_awake();
     // A lock left over from before a crash or restart: release it; a still-locked agent
     // asks again within seconds.
@@ -650,6 +652,50 @@ async fn handle(
 
 // ---------------------------------------------------------------------------------------------
 // `vimora-student setup`: writes configs and registers the service (run elevated by installers).
+
+/// Windows: makes sure the teacher's datagrams reach the student program. A rule that blocks it
+/// (Windows makes one when somebody dismisses its "allow this app?" question) wins over any allow
+/// rule, so every inbound rule for the program is removed first and the allow rule written anew.
+/// Done at every service start (a frozen PC forgets changes at each restart).
+pub fn open_discovery_port() {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let program = format!("program={}", exe.display());
+        let _ = crate::sh::run(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "delete",
+                "rule",
+                "name=all",
+                "dir=in",
+                &program,
+            ],
+        );
+        if let Err(e) = crate::sh::run_ok(
+            "netsh",
+            &[
+                "advfirewall",
+                "firewall",
+                "add",
+                "rule",
+                "name=Vimora Student",
+                "dir=in",
+                "action=allow",
+                "protocol=UDP",
+                "localport=47800",
+                "profile=any",
+                &program,
+            ],
+        ) {
+            tracing::warn!("firewall rule for discovery: {e:#}");
+        }
+    }
+}
 
 pub fn setup(server: Option<String>, name: Option<String>) -> Result<()> {
     // Service state (pairing), writable only by SYSTEM/Administrators (root).

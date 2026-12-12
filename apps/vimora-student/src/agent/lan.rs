@@ -115,6 +115,16 @@ pub(super) fn take_claim() -> Option<String> {
     None
 }
 
+/// A "join" that came over a TCP connection: the same as a claim datagram.
+pub(super) fn push_claim(addr: String) {
+    HEARD
+        .lock()
+        .unwrap()
+        .claims
+        .push_back((Instant::now(), addr));
+    NEWS.notify_waiters();
+}
+
 /// Teachers that asked for free computers to show themselves since the last call.
 pub(super) fn take_scans() -> Vec<String> {
     let mut h = HEARD.lock().unwrap();

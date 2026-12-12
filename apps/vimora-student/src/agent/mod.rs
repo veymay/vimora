@@ -404,10 +404,10 @@ async fn free_mode(name: Option<String>) -> String {
             teachers.insert(addr.clone());
             say(addr, info.clone());
         }
-        // Every teacher seen so far hears us every 5 s (and a teacher that just appeared, now).
+        // Every teacher seen so far hears us every 2 s (and a teacher that just appeared, now).
         let fresh = lan::fresh_teachers();
         let new_one = fresh.iter().any(|a| teachers.insert(a.clone()));
-        if new_one || last_hello.elapsed() > Duration::from_secs(5) {
+        if new_one || last_hello.elapsed() > Duration::from_secs(2) {
             last_hello = Instant::now();
             for addr in teachers.clone() {
                 say(addr, info.clone());
@@ -417,12 +417,23 @@ async fn free_mode(name: Option<String>) -> String {
     }
 }
 
-/// One "I am free" visit: the teacher's hello, our `Free`, done.
+/// One "I am free" visit: the teacher's hello, our `Free`, and a moment for its answer: a teacher
+/// that is adding this computer answers "join" right on this connection (no datagram needed).
 async fn say_free(addr: &str, info: StudentInfo) -> Result<()> {
     let stream = TcpStream::connect(addr).await?;
     let (mut rd, mut wr) = stream.into_split();
     let _hello: TeacherMsg = read_msg_max(&mut rd, vimora_core::net::MAX_PRE_AUTH_FRAME).await?;
     write_msg(&mut wr, &StudentMsg::Free(info)).await?;
+    // A teacher that is not adding us just closes.
+    if let Ok(Ok(TeacherMsg::Join)) = tokio::time::timeout(
+        Duration::from_secs(3),
+        read_msg_max::<_, TeacherMsg>(&mut rd, vimora_core::net::MAX_PRE_AUTH_FRAME),
+    )
+    .await
+    {
+        info!("free: the teacher at {addr} answered \"join\"");
+        lan::push_claim(addr.to_string());
+    }
     Ok(())
 }
 

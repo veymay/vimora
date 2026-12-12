@@ -433,6 +433,9 @@ impl Hub {
     }
 }
 
+/// How long a computer is shown as "joining" after being told to (it is told again meanwhile).
+pub const CLAIM_WINDOW: Duration = Duration::from_secs(20);
+
 pub type SharedHub = Arc<Mutex<Hub>>;
 pub type SharedConfig = Arc<RwLock<TeacherConfig>>;
 
@@ -612,28 +615,45 @@ async fn session(
     .await??;
     // A computer removed from its teacher says "I am free": listed until a teacher adds it.
     if let StudentMsg::Free(info) = first {
-        let mut h = hub.lock().unwrap();
-        // Dev aid: VIMORA_AUTOADD=1 adds every new computer at once (tests without clicking).
-        if std::env::var_os("VIMORA_AUTOADD").is_some() {
-            // The same path as the "Qo'shish" button (repeated until the computer is in).
-            claim_retry(
-                h.rt.clone(),
-                hub.clone(),
-                addr.ip(),
-                info.key(),
-                cfg.read().unwrap().port,
-            );
-        }
-        // A hello that was already on its way when the computer joined must not bring it back
-        // into the list.
-        let key = info.key();
-        let already = h.students.values().any(|s| s.info.key() == key)
-            || h.joined
-                .get(&key)
-                .is_some_and(|j| j.0.elapsed().as_secs() < 15);
-        if !already {
-            h.free.insert(key, (info, addr.ip(), Instant::now(), false));
-            h.repaint();
+        // Is it being added right now? Then it is told "join" on this very connection.
+        let join = {
+            let mut h = hub.lock().unwrap();
+            // Dev aid: VIMORA_AUTOADD=1 adds every new computer at once (tests without clicking).
+            if std::env::var_os("VIMORA_AUTOADD").is_some() {
+                // The same path as the "Qo'shish" button (repeated until the computer is in).
+                claim_retry(
+                    h.rt.clone(),
+                    hub.clone(),
+                    addr.ip(),
+                    info.key(),
+                    cfg.read().unwrap().port,
+                );
+            }
+            // A hello that was already on its way when the computer joined must not bring it back
+            // into the list.
+            let key = info.key();
+            let already = h.students.values().any(|s| s.info.key() == key)
+                || h.joined
+                    .get(&key)
+                    .is_some_and(|j| j.0.elapsed().as_secs() < 15);
+            let join = !already
+                && h.claiming
+                    .get(&key)
+                    .is_some_and(|t| t.elapsed() < CLAIM_WINDOW);
+            if !already {
+                h.free.insert(key, (info, addr.ip(), Instant::now(), false));
+                h.repaint();
+            }
+            join
+        };
+        if join {
+            // A student from before this answer has already hung up: nothing happens then.
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                write_msg(&mut wr, &TeacherMsg::Join),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
         return Ok(());
     }
@@ -1570,7 +1590,7 @@ impl Hub {
                 !self
                     .claiming
                     .get(*k)
-                    .is_some_and(|t| t.elapsed().as_secs() < 8)
+                    .is_some_and(|t| t.elapsed() < CLAIM_WINDOW)
             })
             .map(|(k, v)| (k.clone(), v.0.clone(), v.1))
             .collect()
@@ -1591,7 +1611,7 @@ impl Hub {
                 state: if self
                     .claiming
                     .get(k)
-                    .is_some_and(|t| t.elapsed().as_secs() < 8)
+                    .is_some_and(|t| t.elapsed() < CLAIM_WINDOW)
                 {
                     ScanState::Joining
                 } else {
@@ -1660,7 +1680,7 @@ pub fn claim(ip: std::net::IpAddr, key: &str, teacher_port: u16) {
     }
 }
 
-/// [`claim`] again and again (every 0.7 s, up to 10 s) until the computer is connected: a single
+/// [`claim`] again and again (every 0.7 s, up to 20 s) until the computer is connected: a single
 /// datagram that gets lost used to mean "never joins".
 pub fn claim_retry(
     rt: Option<tokio::runtime::Handle>,
@@ -1672,7 +1692,7 @@ pub fn claim_retry(
     claim(ip, &key, port);
     let Some(rt) = rt else { return };
     rt.spawn(async move {
-        for _ in 0..14 {
+        for _ in 0..28 {
             tokio::time::sleep(Duration::from_millis(700)).await;
             let joined = hub
                 .lock()

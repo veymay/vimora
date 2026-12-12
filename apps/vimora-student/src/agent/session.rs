@@ -369,7 +369,8 @@ pub(super) async fn session(
                 }
                 TeacherMsg::Hello { .. }
                 | TeacherMsg::Welcome { .. }
-                | TeacherMsg::Secure { .. } => {}
+                | TeacherMsg::Secure { .. }
+                | TeacherMsg::Join => {}
             }
         }
     }

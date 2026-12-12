@@ -656,6 +656,10 @@ pub enum TeacherMsg {
         eph: Vec<u8>,
         sig: Vec<u8>,
     },
+    /// Answer to `StudentMsg::Free` on the very connection the free computer opened: "join me".
+    /// The same as the UDP claim, but a firewall that drops incoming datagrams on the student
+    /// computer cannot stop it.
+    Join,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -792,6 +796,13 @@ mod wire_tests {
     /// New variants may only be appended.
     #[test]
     fn variant_indices_never_move() {
+        assert_eq!(
+            tag(&TeacherMsg::Join),
+            tag(&TeacherMsg::Secure {
+                eph: vec![],
+                sig: vec![]
+            }) + 1
+        );
         assert_eq!(
             tag(&TeacherMsg::Secure {
                 eph: vec![],
