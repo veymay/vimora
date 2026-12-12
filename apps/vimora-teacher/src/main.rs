@@ -88,7 +88,7 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native(
+    let ended = eframe::run_native(
         "vimora-teacher",
         opts,
         Box::new(move |cc| {
@@ -96,5 +96,8 @@ fn main() -> eframe::Result<()> {
             single::serve(instance, cc.egui_ctx.clone());
             Ok(Box::new(app::TeacherApp::new(cc, hub, cfg, show, updater)))
         }),
-    )
+    );
+    // A cast still running: leave the board properly before going.
+    cast::manager().shutdown();
+    ended
 }

@@ -674,7 +674,7 @@ impl TeacherApp {
                             divider(ui, p, h);
                             let casting = crate::cast::manager()
                                 .current()
-                                .is_some_and(|(_, s)| s == vimora_cast::State::Casting);
+                                .is_some_and(|(_, s)| s == crate::cast::State::Casting);
                             if btn(icons::CAST, "", casting)
                                 .show(ui, p)
                                 .tip(tr("Simsiz displeyga uzatish (aqlli doska)"))

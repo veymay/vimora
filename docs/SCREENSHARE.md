@@ -1,5 +1,10 @@
 # Vimora screen sharing — findings, architecture, status
 
+> **2026-12-12: the wireless display feature now uses the EShare protocol.** The classroom boards
+> are Hisense boards with the Hi投屏 / EShare receiver; the teacher mirrors to them with the bundled
+> `hicast` engine (`third_party/hicast`, protocol in `docs/ESHARE_PROTOCOL.md`), Linux only. The
+> Google Cast code (`vimora-cast`) described below was removed; its findings are kept as history.
+
 Written 2026-11-20 after a real audit of the developer's machine and classroom boards. Everything
 under "Evidence" was measured, not assumed. What is **not** done is listed plainly at the end.
 

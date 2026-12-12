@@ -620,6 +620,7 @@ async fn session(
             let mut h = hub.lock().unwrap();
             // Dev aid: VIMORA_AUTOADD=1 adds every new computer at once (tests without clicking).
             if std::env::var_os("VIMORA_AUTOADD").is_some() {
+                h.claiming.entry(info.key()).or_insert_with(Instant::now);
                 // The same path as the "Qo'shish" button (repeated until the computer is in).
                 claim_retry(
                     h.rt.clone(),

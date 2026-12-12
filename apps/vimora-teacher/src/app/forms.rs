@@ -206,14 +206,13 @@ pub(super) fn collect_jobs(all: &[View], hub: &SharedHub, latest: &str) -> Vec<J
 /// doing, a hint, "search again"), then one row per Google Cast display with "connect" (the
 /// screen goes to it) and, while casting, "stop".
 fn cast_body(ui: &mut egui::Ui, p: &Palette) {
-    use vimora_cast::State;
+    use crate::cast::State;
     /// The first seconds of a search: answers are still coming.
     const SCANNING: f32 = 6.0;
     let m = crate::cast::manager();
-    m.ensure_discovery();
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(250));
-    let devices = m.devices();
+    let devices = m.boards();
     let current = m.current();
     let scanning = m.scan_age() < SCANNING;
     let w = ui.available_width();
@@ -255,7 +254,7 @@ fn cast_body(ui: &mut egui::Ui, p: &Palette) {
     ctl.add_space(6.0);
     ui_kit::info(
         &mut ctl,
-        tr("Tajribaviy. Chromecast yoki Google Cast bor doska va televizorlar shu yerda chiqadi; ba'zi doskalar (faqat Chrome oqimi) rasm qabul qilmaydi. Displey va bu kompyuter bir tarmoqda bo'lishi kerak."),
+        tr("Hisense (Hi投屏 / EShare) aqlli doska va televizorlar shu yerda chiqadi. Ekran ovoz bilan uzatiladi, doskadagi sensor kompyuterni boshqaradi. Doska va bu kompyuter bir tarmoqda bo'lishi kerak."),
     );
     ui.add_space(7.0);
     if devices.is_empty() {
@@ -277,7 +276,7 @@ fn cast_body(ui: &mut egui::Ui, p: &Palette) {
         .show(ui, |ui| {
             ui.set_width(w);
             for (i, d) in devices.iter().enumerate() {
-                let mine = current.as_ref().filter(|(c, _)| c.id == d.id);
+                let mine = current.as_ref().filter(|(c, _)| c.ip == d.ip);
                 let (r, _) = ui.allocate_exact_size(vec2(w, 52.0), Sense::hover());
                 if i > 0 {
                     ui.painter()
@@ -297,23 +296,13 @@ fn cast_body(ui: &mut egui::Ui, p: &Palette) {
                     FontId::new(14.0, ui_kit::bold()),
                     p.strong,
                 );
-                // Under the name: the state while connecting / casting / failed, else the model.
+                // Under the name: the state while connecting / casting / failed, else the address.
                 let (sub, col) = match mine.map(|(_, s)| s) {
                     Some(State::Connecting) => (tr("Ulanmoqda…").to_string(), p.muted),
                     Some(State::Casting) => (tr("Ulangan").to_string(), p.success),
-                    Some(State::Failed(e)) if e.contains("does not show pictures") => (
-                        tr("Displey rasm qabul qilmaydi (faqat Cast oqimi)").to_string(),
-                        p.danger,
-                    ),
+                    Some(State::Reconnecting(_)) => (tr("Qayta ulanmoqda…").to_string(), p.warning),
                     Some(State::Failed(e)) => (tf!("Ulanmadi: {e}", e = e), p.danger),
-                    _ => (
-                        if d.model.is_empty() {
-                            d.addr.to_string()
-                        } else {
-                            format!("{} · {}", d.model, d.addr)
-                        },
-                        p.muted,
-                    ),
+                    _ => (d.ip.to_string(), p.muted),
                 };
                 ui.painter().text(
                     pos2(r.left() + 44.0, r.center().y + 10.0),
@@ -332,7 +321,7 @@ fn cast_body(ui: &mut egui::Ui, p: &Palette) {
                 );
                 let busy = matches!(
                     mine.map(|(_, s)| s),
-                    Some(State::Connecting | State::Casting)
+                    Some(State::Connecting | State::Casting | State::Reconnecting(_))
                 );
                 if busy {
                     if ui_kit::button(&mut b, Some(icons::X), tr("To'xtatish"), Kind::Cancel)
