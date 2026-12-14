@@ -1,139 +1,86 @@
 # Vimora
 
-**Kompyuter xonalarini boshqarish uchun bepul va ochiq dastur.** NetSupport School va Veyon'ga
-muqobil. O'qituvchi bitta kompyuterdan sinfdagi barcha kompyuterlarni ko'radi va boshqaradi.
+**Free, open-source classroom management for computer labs.** A teacher sees and controls every
+computer in the room from one screen. An alternative to NetSupport School and Veyon, written in
+Rust for Windows and Ubuntu.
 
-Rust'da yozilgan, tez ishlaydi. **Windows** va **Ubuntu** uchun.
+[![Latest release](https://img.shields.io/github/v/release/veymay/vimora)](https://github.com/veymay/vimora/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-7dba28)](LICENSE)
 
-![Vimora](docs/dark.jpg)
+English · [O‘zbekcha](README.uz.md)
 
----
+![All computers in one view](docs/screenshots/grid.jpg)
 
-## Nima qila oladi
+## Why
 
-| | |
-|---|---|
-| 🖥 **Kuzatish** | Barcha ekranlar bir joyda (katakcha yoki ro'yxat ko'rinishi), bittasini katta ochish |
-| 🖱 **Boshqarish** | O'quvchi kompyuterini masofadan sichqoncha va klaviatura bilan boshqarish |
-| 🔒 **Qulflash** | Dars vaqtida ekranni qulflash — o'quvchi chalg'imaydi |
-| 📽 **Namoyish** | O'qituvchi ekranini hamma o'quvchilarga ko'rsatish |
-| 💬 **Xabarlar** | Telegram'ga o'xshash chat — o'quvchi javob yoza oladi |
-| 🌐 **Internet** | Saytlarni bloklash, taqiqlangan so'zlarni qidirishni to'xtatish, xavfsiz qidiruv |
-| 🚫 **Dasturlar** | Keraksiz dasturlarni bloklash, sayt yoki dasturni masofadan ochish, fayl yuborish |
-| ❄️ **Shadow rejim** | Qayta yuklanganda kompyuter "yangidek" bo'lib yonadi (Shadow Defender / Deep Freeze kabi) |
-| ⬇️ **Yangilanishlar** | Windows Update va dasturlar yangilanishini o'qituvchi kompyuteridan boshqarish |
-| ⚡ **Quvvat** | O'chirish, qayta yoqish, seansdan chiqarish |
-| 🏫 **Xonalar** | Kompyuterlarni xonalarga ajratish, nomini o'zgartirish |
+School computer labs need screen monitoring, locking and web filtering. Commercial products are
+licensed per computer, which many schools cannot afford. Vimora is free, needs no server or
+account, and works on the local network only.
 
-Uch til (o'zbek, ingliz, rus), sichqoncha bilan belgilash (File Explorer kabi), qorong'i va yorug' mavzu, avtomatik yangilanish.
+## Features
 
-| Yorug' mavzu | Ro'yxat ko'rinishi |
-|---|---|
-| ![](docs/light.jpg) | ![](docs/list.jpg) |
+- **Monitor:** live thumbnails of every screen (grid or list), open any one full size
+- **Control:** remote mouse and keyboard, lock screens, present the teacher's screen to students
+- **Communicate:** chat with students, help requests, send files
+- **Restrict:** block websites (by category or your own list), search words, applications, devices
+- **Maintain:** freeze computers so a restart undoes all changes, manage updates, power on/off
+- **Wireless display:** mirror the teacher's screen to Hisense / EShare smart boards (Linux teacher)
+- **Organise:** rooms, automatic discovery on LAN and Wi-Fi, automatic signed updates
+- Uzbek, English and Russian interface; dark and light themes
 
-| Shadow rejim | Chat (o'qituvchi) | Chat (o'quvchi) |
+| Light theme | List view | Blocking |
 |---|---|---|
-| ![](docs/shadow.jpg) | ![](docs/chat.jpg) | ![](docs/chat-student.jpg) |
+| ![Light theme](docs/screenshots/light.jpg) | ![List view](docs/screenshots/list.jpg) | ![Blocking](docs/screenshots/block.jpg) |
 
----
+## Install
 
-## Qanday ishlaydi
+Download from [Releases](https://github.com/veymay/vimora/releases/latest). There are two programs:
 
-Ikki qism bor:
-
-- **`vimora-teacher`** — o'qituvchi kompyuteridagi konsol.
-- **`vimora-student`** — har bir o'quvchi kompyuteridagi agent.
-
-Hech narsa sozlash shart emas: o'rnatsangiz bas. O'quvchi kompyuterlari konsolni tarmoqda
-(Wi-Fi yoki LAN) o'zi topadi va konsolda paydo bo'ladi — xonalarga o'qituvchi o'zi taqsimlaydi.
-
-Har bir kompyuter **birinchi topgan konsoliga bog'lanadi** va keyin faqat unga bo'ysunadi —
-boshqa kompyuterda ochilgan konsol uni boshqara olmaydi. Konsolni almashtirish kerak bo'lsa,
-o'quvchi kompyuterida administrator sifatida `vimora-student unpair` ni ishga tushiring.
-
----
-
-## O'rnatish
-
-Tayyor o'rnatuvchilarni **[Releases](https://github.com/veymay/vimora/releases/latest)** sahifasidan yuklab oling:
-
-| Kompyuter | Windows | Ubuntu |
+| Computer | Windows | Ubuntu 22.04+ |
 |---|---|---|
-| O'qituvchi | `vimora-…-windows-x64-setup.exe` → **O'qituvchi** | `vimora-teacher_…_amd64.deb` |
-| O'quvchi | `vimora-…-windows-x64-setup.exe` → **O'quvchi** | `vimora-student_…_amd64.deb` |
-
-Ubuntu'da:
+| Teacher | `vimora-…-windows-x64-setup.exe` → **Teacher** | `vimora-teacher_…_amd64.deb` |
+| Student | `vimora-…-windows-x64-setup.exe` → **Student** | `vimora-student_…_amd64.deb` |
 
 ```bash
 sudo apt install ./vimora-student_*_amd64.deb
 ```
 
-O'quvchi paketi ekranni ko'rish uchun X11 seansini yoqadi — o'rnatgandan keyin kompyuterni qayta yoqing.
+Then open the teacher program, press **Scan** and add the computers. No addresses to type.
 
-### Yangilanish
+## Security
 
-Vimora o'zini **GitHub Releases'dan o'zi yangilaydi**. Har bir yuklab olingan fayl `SHA256SUMS`
-bilan tekshiriladi.
+Students are treated as the adversary: sessions are encrypted (X25519 + ChaCha20-Poly1305),
+privileged commands are signed by the teacher, and updates are installed only from signed release
+lists. The threat model and known limits are in [docs/SECURITY.md](docs/SECURITY.md). Report
+vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
-- **O'quvchi kompyuterlari** har 6 soatda yangi versiyani tekshiradi va so'rovsiz o'rnatadi
-  (Shadow yoqilgan kompyuterlar o'tkazib yuboriladi). Sozlamalar → O'quvchi kompyuterlari'da
-  o'chirib qo'yish yoki "Hozir yangilash" mumkin.
-- **Konsol** yangi versiya chiqqanini ko'rsatadi; o'rnatish — Sozlamalar → Yangilanish → "O'rnatish".
+## Good to know
 
-### Sozlamalar
+- The project is young and is being tried in real classrooms. Please
+  [open an issue](https://github.com/veymay/vimora/issues) when something breaks.
+- Freeze mode needs Windows Enterprise or Education (UWF); Ubuntu uses `overlayroot`.
+- Ubuntu student computers must use an X11 session (the installer sets this up).
+- Ports: teacher **TCP 47801**, student **UDP 47800**. Installers configure the firewall.
 
-Til (**O'zbekcha, English, Русский**), mavzu (qorong'i / yorug' / tizim), kartochka o'lchami
-(100–200%), tartiblash, qulf ekrani matni va boshqalar. O'zgarishlar darhol saqlanadi.
+## Development
 
-### O'zingiz yig'ish
-
-**Ubuntu** (hammasi bitta buyruq: o'qituvchi va o'quvchi `.deb`, Windows `.exe`):
-
-```bash
-./build.sh            # yoki: ./build.sh linux  /  ./build.sh windows
-```
-
-**Windows:** `build.bat` ustiga ikki marta bosing (faqat Windows `.exe`).
-
-Natija `dist/` papkasida, yonida `SHA256SUMS`. Kerakli vositalar birinchi marta o'zi
-o'rnatiladi. Ubuntu paketlari Ubuntu 22.04 va undan yangilarida ishlaydi.
-
----
-
-## Ishlab chiquvchilar uchun
-
-[Rust](https://rustup.rs) kerak. Linux'da qo'shimcha paket shart emas.
+You need [Rust](https://rustup.rs).
 
 ```bash
-cargo run -p vimora-teacher                                 # konsol
-cargo run -p vimora-student -- --server 127.0.0.1:47801     # agent (sinov uchun)
+VIMORA_DEMO=14 cargo run -p vimora-teacher                  # teacher with fake computers
+cargo run -p vimora-student -- --server 127.0.0.1:47801     # student, for testing
 cargo test --workspace
 ```
 
-```
-crates/vimora-core   protokol, imzolangan ulanish, ekran olish
-crates/vimora-ui     dizayn: ranglar, shriftlar, ikonlar, tarjimalar
-crates/vimora-update GitHub Releases'dan o'zini yangilash
-apps/vimora-teacher   o'qituvchi konsoli
-apps/vimora-student   o'quvchi agenti + Vimora xizmati (Shadow, yangilanishlar, internet)
-installer/           Windows va Ubuntu o'rnatuvchilari
-```
+`./build.sh` on Ubuntu builds the `.deb` packages and the Windows installer into `dist/`;
+`build.bat` builds the installer on Windows.
 
----
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Bilish kerak
+## License
 
-- **Shadow rejim** Windows'da faqat **Enterprise** yoki **Education** nashrida ishlaydi
-  (Home/Pro'da UWF yo'q). Ubuntu'da `overlayroot` orqali ishlaydi.
-- Ubuntu'da ekranni ko'rish va boshqarish **X11** seansida ishlaydi (Wayland'da emas). O'rnatuvchi buni sozlab beradi.
-- Buyruqlar konsol imzosi bilan tekshiriladi, lekin trafik shifrlanmaydi — faqat ishonchli lokal tarmoqda ishlating.
-- Portlar: o'qituvchi — **TCP 47801**, o'quvchi — **UDP 47800**. O'rnatuvchilar firewall'ni o'zi sozlaydi.
-- Loyiha yangi: real sinfda sinab ko'rilmoqda. Xato topsangiz, [Issue](https://github.com/veymay/vimora/issues) oching.
+[MIT](LICENSE), with one exception: the wireless display engine in
+[`third_party/hicast`](third_party/hicast) comes from a separate project that has not chosen a
+license yet, so the MIT license does **not** cover that folder.
 
----
-
-## Litsenziya
-
-[MIT](LICENSE) — bepul foydalaning, o'zgartiring, tarqating.
-
-Ikonlar: [Lucide](https://lucide.dev) (ISC). Shriftlar: [Geist](https://vercel.com/font) (OFL).
+Icons: [Lucide](https://lucide.dev) (ISC). Fonts are under the SIL Open Font License.
