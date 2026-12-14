@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/vimora-core", "crates/vimora-ui", "crates/vimora-update", "crates/vimora-tray", "crates/vimora-share", "apps/vimora-teacher", "apps/vimora-student"]
 
 [workspace.package]
-version = "0.3.74"
+version = "0.3.75"
 edition = "2021"
 license = "MIT"
 authors = ["VEYMAY"]
