@@ -1,9 +1,22 @@
 # Vimora screen sharing — findings, architecture, status
 
-> **2026-12-12: the wireless display feature now uses the EShare protocol.** The classroom boards
-> are Hisense boards with the Hi投屏 / EShare receiver; the teacher mirrors to them with the bundled
-> `hicast` engine (`third_party/hicast`, protocol in `docs/ESHARE_PROTOCOL.md`), Linux only. The
-> Google Cast code (`vimora-cast`) described below was removed; its findings are kept as history.
+## Hisense / EShare smart boards (what the teacher program does today)
+
+Built into the teacher program (`apps/vimora-teacher/src/cast.rs` and `cast/`), Linux only:
+GStreamer captures and encodes the screen, the desktop portal or X11 moves the pointer for touches
+on the board, and libfdk-aac encodes the sound. The boards speak this unencrypted protocol
+(observed on real boards; use it only on a trusted school network):
+
+| Purpose | Transport | Content |
+|---|---|---|
+| Find boards | UDP 48689 | 50-byte probe with the text `Hisense516Pro`; the answer is `:`-separated: that text, then the name |
+| Control | TCP 51040 | RTSP-like requests with binary property lists: `SETUP` (picture: stream type 110, sound: type 96), `OPTIONS` every second, `TEARDOWN` |
+| Picture | TCP 51030 | 128-byte little-endian header (length, kind 256 parameter sets / 257 picture, time), then H.264 Annex-B |
+| Sound | UDP, port from `SETUP` | 12-byte RTP-like header, then one AAC-ELD frame (44.1 kHz stereo, 480 samples) |
+| Touches | TCP 52020 | JSON `mouse_action` (0 down, 1 up, 2 move), `x`, `y` on a 1280x720 picture |
+| Taken over | TCP 52030 | the text `STOP_MIRROR` |
+
+The sections below are the design notes for other receivers (Cast, Miracast), not yet used.
 
 Written 2026-11-20 after a real audit of the developer's machine and classroom boards. Everything
 under "Evidence" was measured, not assumed. What is **not** done is listed plainly at the end.

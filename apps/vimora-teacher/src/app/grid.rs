@@ -172,31 +172,31 @@ fn flag_words(
 
 const ROW_H: f32 = 36.0;
 
-/// List-view columns: (column, width; 0 = flexible = the last one). Narrow windows drop trailing ones.
+/// List-view columns: (column, width; 0 = flexible = the last one). Each is wide enough for its
+/// whole title; the extra ones appear, in this order, while the window has room for them.
 fn list_columns(width: f32) -> Vec<(Col, f32)> {
     let mut cols = vec![
-        (Col::Num, 52.0),
+        (Col::Num, 48.0),
         (Col::Thumb, 62.0),
-        (Col::Name, 140.0),
-        (Col::Status, 110.0),
+        (Col::Name, 170.0),
+        (Col::Status, 140.0),
         (Col::Shadow, 150.0),
-        (Col::Flags, 240.0),
-        (Col::Room, 130.0),
+        (Col::Flags, 230.0),
+        (Col::Room, 100.0),
     ];
-    if width > 1000.0 {
-        cols.push((Col::User, 140.0));
-    }
-    if width > 1150.0 {
-        cols.push((Col::Ip, 130.0));
-    }
-    if width > 1250.0 {
-        cols.push((Col::Online, 100.0));
-    }
-    if width > 1400.0 {
-        cols.push((Col::Os, 130.0));
-    }
-    if width > 1560.0 {
-        cols.push((Col::Version, 90.0));
+    let mut used: f32 = cols.iter().map(|c| c.1).sum();
+    for extra in [
+        (Col::User, 140.0),
+        (Col::Ip, 110.0),
+        (Col::Online, 170.0),
+        (Col::Os, 170.0),
+        (Col::Version, 160.0),
+    ] {
+        used += extra.1;
+        if used > width {
+            break;
+        }
+        cols.push(extra);
     }
     if let Some(last) = cols.last_mut() {
         last.1 = 0.0;

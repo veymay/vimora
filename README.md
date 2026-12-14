@@ -79,8 +79,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ## License
 
-[MIT](LICENSE), with one exception: the wireless display engine in
-[`third_party/hicast`](third_party/hicast) comes from a separate project that has not chosen a
-license yet, so the MIT license does **not** cover that folder.
+[MIT](LICENSE).
 
 Icons: [Lucide](https://lucide.dev) (ISC). Fonts are under the SIL Open Font License.

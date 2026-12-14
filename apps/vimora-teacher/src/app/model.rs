@@ -444,18 +444,18 @@ pub(super) enum Col {
 impl Col {
     pub(super) fn title(self) -> &'static str {
         match self {
-            Col::Num => "#",
+            Col::Num => "№",
             Col::Thumb => tr("Ekran"),
-            Col::Name => tr("Kompyuter"),
-            Col::Status => tr("Holat"),
-            Col::Shadow => tr("Muzlatish"),
-            Col::Flags => tr("Holatlar"),
+            Col::Name => tr("Kompyuter nomi"),
+            Col::Status => tr("Ulanish holati"),
+            Col::Shadow => tr("Muzlatish holati"),
+            Col::Flags => tr("Cheklov va ogohlantirishlar"),
             Col::Room => tr("Xona"),
             Col::User => tr("Foydalanuvchi"),
-            Col::Ip => tr("IP"),
-            Col::Online => tr("Ulangan"),
-            Col::Os => tr("Tizim"),
-            Col::Version => tr("VIMORA"),
+            Col::Ip => tr("IP manzil"),
+            Col::Online => tr("Ulanib turgan vaqt"),
+            Col::Os => tr("Operatsion tizim"),
+            Col::Version => tr("Vimora versiyasi"),
         }
     }
 

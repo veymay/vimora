@@ -1,16 +1,22 @@
 //! Wireless displays (Hisense / EShare smart boards): finds them on the network and mirrors the
-//! screen to one. The mirroring itself (screen capture, H.264, sound, touch coming back from the
-//! board) is done by the bundled `hicast` engine (`third_party/hicast`), run as a child process;
-//! closing the window (the program stays in the tray) does not end it.
+//! screen to one (`engine`); closing the window (the program stays in the tray) does not end it.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod engine;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod media;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod portal;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod sound;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod touch;
 
 const DISCOVERY_PORT: u16 = 48689;
 const MAGIC: &str = "Hisense516Pro";
@@ -24,6 +30,8 @@ pub struct Board {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+// Only the Linux engine goes through all of them.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 pub enum State {
     Connecting,
     Casting,
@@ -108,139 +116,50 @@ fn discover(found: Arc<Mutex<Found>>) {
     }
 }
 
-/// Where the engine lives: `VIMORA_HICAST_DIR`, next to the installed program, or the source tree.
-fn engine_dir() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os("VIMORA_HICAST_DIR") {
-        return Some(d.into());
-    }
-    let exe = std::env::current_exe().ok()?;
-    let installed = exe.parent()?.parent()?.join("hicast");
-    let source = PathBuf::from(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../third_party/hicast"
-    ));
-    [installed, source]
-        .into_iter()
-        .find(|d| d.join("hicast").join("__main__.py").is_file())
-}
-
-/// `[streaming] 1920x1080@30 …` → the state it tells.
-fn parse_state(line: &str) -> Option<State> {
-    let (tag, msg) = line.strip_prefix('[')?.split_once(']')?;
-    let msg = msg.trim().to_string();
-    Some(match tag {
-        "connecting" => State::Connecting,
-        "streaming" => State::Casting,
-        "reconnecting" => State::Reconnecting(msg),
-        "failed" => State::Failed(msg),
-        "stopped" => State::Stopped,
-        _ => return None,
-    })
-}
-
 struct Running {
     board: Board,
     paused: Arc<AtomicBool>,
-    child: Arc<Mutex<Child>>,
     state: Arc<Mutex<State>>,
     stopping: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 impl Running {
+    #[cfg(all(unix, not(target_os = "macos")))]
     fn start(board: Board, sound_on_board: bool) -> Result<Running, String> {
-        if !cfg!(unix) {
-            return Err("this computer's system cannot mirror to the board yet".into());
-        }
-        let dir = engine_dir().ok_or("the mirroring engine is not installed")?;
-        let mut cmd = Command::new("python3");
-        cmd.args(["-u", "-m", "hicast", "--connect"])
-            .arg(board.ip.to_string())
-            .arg("--touch")
-            .args(["--sound", if sound_on_board { "board" } else { "laptop" }])
-            .env("PYTHONPATH", &dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // Test aid: a test picture instead of the screen (no permission dialog).
-        if std::env::var_os("VIMORA_CAST_TEST").is_some() {
-            cmd.args(["--test-pattern", "--no-audio"]);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("python3: {e}"))?;
-        let stdout = child.stdout.take().ok_or("no engine output")?;
-        let stderr = child.stderr.take().ok_or("no engine output")?;
-        let child = Arc::new(Mutex::new(child));
-        let state = Arc::new(Mutex::new(State::Connecting));
-        let stopping = Arc::new(AtomicBool::new(false));
-        // Its complaints go to the teacher's log; the last one explains a sudden end.
-        let complaint = Arc::new(Mutex::new(String::new()));
-        let last = complaint.clone();
-        let errors = std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                tracing::warn!("cast engine: {line}");
-                if !line.trim().is_empty() {
-                    *last.lock().unwrap() = line;
-                }
-            }
-        });
-        let paused = Arc::new(AtomicBool::new(false));
-        let (st, stop, ch) = (state.clone(), stopping.clone(), child.clone());
-        let held = paused.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                tracing::info!("cast engine: {line}");
-                match line.as_str() {
-                    "[paused]" => held.store(true, Ordering::Relaxed),
-                    "[resumed]" => held.store(false, Ordering::Relaxed),
-                    _ => {
-                        if let Some(s) = parse_state(&line) {
-                            *st.lock().unwrap() = s;
-                        }
-                    }
-                }
-            }
-            let _ = errors.join();
-            let _ = ch.lock().unwrap().wait();
-            let mut s = st.lock().unwrap();
-            if stop.load(Ordering::Relaxed) {
-                *s = State::Stopped;
-            } else if !matches!(*s, State::Failed(_) | State::Stopped) {
-                *s = State::Failed(complaint.lock().unwrap().clone());
-            }
-        });
+        let shared = engine::Shared {
+            state: Arc::new(Mutex::new(State::Connecting)),
+            paused: Arc::default(),
+            stop: Arc::default(),
+        };
+        let options = engine::Options {
+            board: board.ip,
+            sound_on_board,
+            // Test aid: a test picture instead of the screen (no permission dialog).
+            test_picture: std::env::var_os("VIMORA_CAST_TEST").is_some(),
+        };
+        let mine = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("cast".into())
+            .spawn(move || engine::run(options, mine))
+            .map_err(|e| e.to_string())?;
         Ok(Running {
             board,
-            paused,
-            child,
-            state,
-            stopping,
+            paused: shared.paused,
+            state: shared.state,
+            stopping: shared.stop,
+            thread,
         })
     }
 
-    fn signal(&self, name: &str) {
-        #[cfg(unix)]
-        {
-            let pid = self.child.lock().unwrap().id().to_string();
-            let _ = Command::new("kill").args([name, &pid]).status();
-        }
-        #[cfg(not(unix))]
-        let _ = name;
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    fn start(_board: Board, _sound_on_board: bool) -> Result<Running, String> {
+        Err("this computer's system cannot mirror to the board yet".into())
     }
 
-    /// Asks the engine to leave the board properly (it says goodbye to it); kills it if it
-    /// does not within a few seconds.
+    /// Asks the session to leave the board properly (it says goodbye to it).
     fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
-        let child = self.child.clone();
-        self.signal("-INT");
-        std::thread::spawn(move || {
-            for _ in 0..40 {
-                if matches!(child.lock().unwrap().try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            let _ = child.lock().unwrap().kill();
-        });
     }
 }
 
@@ -269,6 +188,9 @@ impl Manager {
             let f: Arc<Mutex<Found>> = Arc::default();
             let thread = f.clone();
             std::thread::spawn(move || discover(thread));
+            // A crashed run may have left its sound output behind.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            std::thread::spawn(sound::remove_leftovers);
             f
         })
     }
@@ -366,7 +288,7 @@ impl Manager {
     /// Freezes the board on the current picture (to work unseen), or carries on.
     pub fn toggle_pause(&self) {
         if let Some(r) = self.session.lock().unwrap().as_ref() {
-            r.signal("-USR1");
+            r.paused.fetch_xor(true, Ordering::Relaxed);
         }
     }
 
@@ -382,8 +304,8 @@ impl Manager {
         let running = self.session.lock().unwrap().take();
         if let Some(r) = running {
             r.stop();
-            for _ in 0..30 {
-                if matches!(r.child.lock().unwrap().try_wait(), Ok(Some(_))) {
+            for _ in 0..40 {
+                if r.thread.is_finished() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(100));
@@ -413,27 +335,53 @@ mod tests {
         assert_eq!(parse_reply(b"Hisense516Pro:x"), None);
     }
 
-    #[test]
-    fn engine_lines_become_states() {
-        assert_eq!(
-            parse_state("[streaming] 1920x1080@30"),
-            Some(State::Casting)
-        );
-        assert_eq!(
-            parse_state("[failed] another device took over the screen"),
-            Some(State::Failed("another device took over the screen".into()))
-        );
-        assert_eq!(parse_state("stopping…"), None);
-    }
-
-    /// Against the pretend board (`third_party/hicast/fake_receiver.py` on 127.0.0.1) with the
-    /// real engine: needs python3 and GStreamer. `cargo test -p vimora-teacher cast -- --ignored`
+    /// The whole session against a pretend board on this computer (needs GStreamer):
+    /// `cargo test -p vimora-teacher pretend_board -- --ignored`
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     #[ignore]
     fn mirrors_a_test_picture_to_the_pretend_board() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::AtomicUsize;
+
+        let control = TcpListener::bind("127.0.0.1:51040").unwrap();
+        let video = TcpListener::bind("127.0.0.1:51030").unwrap();
+        let methods = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = methods.clone();
+        std::thread::spawn(move || {
+            let (mut c, _) = control.accept().unwrap();
+            let mut chunk = [0u8; 4096];
+            while let Ok(n @ 1..) = c.read(&mut chunk) {
+                let text = String::from_utf8_lossy(&chunk[..n]).into_owned();
+                seen.lock()
+                    .unwrap()
+                    .push(text.split(' ').next().unwrap_or("").to_string());
+                let _ = c.write_all(b"RTSP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let (keys, pictures) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (k, p) = (keys.clone(), pictures.clone());
+        std::thread::spawn(move || {
+            let (mut c, _) = video.accept().unwrap();
+            let mut head = [0u8; 128];
+            while c.read_exact(&mut head).is_ok() {
+                let length = u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
+                let mut data = vec![0u8; length];
+                if c.read_exact(&mut data).is_err() {
+                    break;
+                }
+                assert!(data.starts_with(&[0, 0, 0, 1]), "not Annex-B");
+                match u16::from_le_bytes([head[4], head[5]]) {
+                    256 => k.fetch_add(1, Ordering::Relaxed),
+                    _ => p.fetch_add(1, Ordering::Relaxed),
+                };
+            }
+        });
+
         std::env::set_var("VIMORA_CAST_TEST", "1");
         manager().connect(Board {
-            name: "fake".into(),
+            name: "pretend".into(),
             ip: Ipv4Addr::LOCALHOST,
         });
         let t0 = Instant::now();
@@ -445,7 +393,44 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(5));
+        let before = pictures.load(Ordering::Relaxed);
+        assert!(before > 100, "only {before} pictures");
+        assert!(keys.load(Ordering::Relaxed) >= 2);
+        manager().toggle_pause();
+        std::thread::sleep(Duration::from_millis(500));
+        let held = pictures.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(pictures.load(Ordering::Relaxed), held, "not frozen");
+        manager().toggle_pause();
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(pictures.load(Ordering::Relaxed) > held, "did not carry on");
+        manager().shutdown();
+        let methods = methods.lock().unwrap();
+        assert_eq!(methods.first().map(String::as_str), Some("SETUP"));
+        assert!(methods.iter().any(|m| m == "OPTIONS"));
+        assert_eq!(methods.last().map(String::as_str), Some("TEARDOWN"));
+    }
+
+    /// A test picture on a real board for a few seconds (never the screen):
+    /// `VIMORA_CAST_BOARD=<ip> cargo test -p vimora-teacher real_board -- --ignored --nocapture`
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    #[ignore]
+    fn mirrors_a_test_picture_to_a_real_board() {
+        let Ok(ip) = std::env::var("VIMORA_CAST_BOARD") else {
+            return;
+        };
+        std::env::set_var("VIMORA_CAST_TEST", "1");
+        manager().connect(Board {
+            name: "board".into(),
+            ip: ip.parse().expect("address"),
+        });
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(500));
+            println!("{:?}", manager().current().map(|c| c.1));
+        }
+        assert!(matches!(manager().current(), Some((_, State::Casting))));
         manager().shutdown();
     }
 }

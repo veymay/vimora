@@ -8,9 +8,23 @@ if [ "$1" = remove ] || [ "$1" = purge ]; then
         sed -i '/^# >>> vimora netcontrol/,/^# <<< vimora netcontrol/d' /etc/hosts
         chown root:root /etc/hosts && chmod 644 /etc/hosts
     fi
-    for d in /etc/opt/chrome /etc/chromium /etc/opt/edge /etc/brave /etc/opt/yandex/browser; do
+    for d in /etc/opt/chrome /etc/chromium /etc/chromium-browser /etc/opt/edge /etc/brave /etc/opt/yandex/browser; do
         rm -f "$d/policies/managed/vimora.json"
     done
+    # Firefox: the service takes its rules out on the teacher's uninstall; drop a left-over file.
+    if [ -f /etc/firefox/policies/vimora.marker ]; then
+        # Only our rules; anything else in the file stays.
+        python3 - <<'PY' || true
+import json
+p = "/etc/firefox/policies/policies.json"
+d = json.load(open(p))
+for k in ("WebsiteFilter", "DisablePrivateBrowsing", "BlockAboutConfig",
+          "BlockAboutProfiles", "DNSOverHTTPS", "Proxy"):
+    d.get("policies", {}).pop(k, None)
+json.dump(d, open(p, "w"), indent=2)
+PY
+        rm -f /etc/firefox/policies/vimora.marker
+    fi
 fi
 if [ "$1" = purge ]; then
     rm -rf /etc/vimora /var/cache/vimora
