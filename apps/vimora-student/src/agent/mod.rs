@@ -237,11 +237,18 @@ pub async fn run(cfg: Config) -> Result<()> {
     // The folder students save their work into ("Topshiriq"), ready before it is collected.
     let _ = system::assignment_dir();
     tray::start(state.clone());
-    probe_ui().await;
     // Hears the teachers' beacons, scans and claims for the whole life of the agent.
     lan::start(my_info(cfg.name.clone()).key());
     let (ov_tx, ov_rx) = mpsc::channel(16);
-    tokio::spawn(overlay_task(state.clone(), ov_rx));
+    // Which way windows are drawn is found out beside the connecting, not before it: only the
+    // lock screen and the other windows have to wait for the answer.
+    {
+        let s = state.clone();
+        tokio::spawn(async move {
+            probe_ui().await;
+            overlay_task(s, ov_rx).await
+        });
+    }
     {
         let s = state.clone();
         keep_alive("blocker", move || blocker_task(s.clone()));
@@ -333,6 +340,9 @@ pub async fn run(cfg: Config) -> Result<()> {
                 }
             }
         }
+        if targets.len() > 1 {
+            answering_first(&mut targets).await;
+        }
         let mut connected = false;
         for addr in targets {
             info!("connecting to teacher {addr}");
@@ -373,6 +383,27 @@ pub async fn run(cfg: Config) -> Result<()> {
         // slower when nothing could be reached.
         failures = if connected { 0 } else { (failures + 1).min(5) };
         tokio::time::sleep(Duration::from_millis(800 + 600 * failures.min(4) as u64)).await;
+    }
+}
+
+/// Knocks at all the addresses at once and puts the one that answers first in front: an old
+/// address used to cost two seconds each before the good one was tried.
+async fn answering_first(targets: &mut [String]) {
+    let mut knocks = tokio::task::JoinSet::new();
+    for (i, addr) in targets.iter().cloned().enumerate() {
+        knocks.spawn(async move { TcpStream::connect(addr).await.ok().map(|_| i) });
+    }
+    let first = tokio::time::timeout(Duration::from_millis(1500), async {
+        while let Some(done) = knocks.join_next().await {
+            if let Ok(Some(i)) = done {
+                return Some(i);
+            }
+        }
+        None
+    })
+    .await;
+    if let Ok(Some(i)) = first {
+        targets[..=i].rotate_right(1);
     }
 }
 

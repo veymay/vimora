@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Vimora
-Exec=/opt/vimora/bin/vimora-student
+Exec=/opt/vimora/bin/vimora-student-start
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 X-GNOME-Autostart-Phase=Applications

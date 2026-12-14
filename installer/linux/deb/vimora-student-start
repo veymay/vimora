@@ -1,0 +1,7 @@
+#!/bin/sh
+# Started at sign-in: hands the desktop's variables to the user's service manager, which then
+# keeps the student program running. Without one, the program is simply started.
+systemctl --user import-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP \
+    XDG_SESSION_TYPE XDG_SESSION_ID 2>/dev/null
+systemctl --user daemon-reload 2>/dev/null
+systemctl --user restart vimora-student.service 2>/dev/null || exec /opt/vimora/bin/vimora-student

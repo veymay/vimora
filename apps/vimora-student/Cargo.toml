@@ -54,4 +54,6 @@ maintainer-scripts = "../../installer/linux/deb/student/"
 assets = [
     ["target/release/vimora-student", "opt/vimora/bin/", "755"],
     ["../../installer/linux/deb/vimora-student.desktop", "etc/xdg/autostart/vimora-student.desktop", "644"],
+    ["../../installer/linux/deb/vimora-student-start", "opt/vimora/bin/", "755"],
+    ["../../installer/linux/deb/vimora-student.service", "usr/lib/systemd/user/vimora-student.service", "644"],
 ]

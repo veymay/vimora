@@ -185,7 +185,7 @@ mod imp {
     }
 
     /// Starts `"<this exe>" run` as the user signed in to `session`, on their desktop.
-    unsafe fn launch(session: u32) -> bool {
+    unsafe fn launch(session: u32, restarted: bool) -> bool {
         let mut token: HANDLE = null_mut();
         if WTSQueryUserToken(session, &mut token) == 0 {
             return false; // nobody signed in
@@ -198,7 +198,8 @@ mod imp {
             .parent()
             .map(|d| wide(&d.to_string_lossy()))
             .unwrap_or_else(|| wide("C:\\"));
-        let mut cmd = wide(&format!("\"{}\" run --restarted", exe.display()));
+        let flag = if restarted { " --restarted" } else { "" };
+        let mut cmd = wide(&format!("\"{}\" run{flag}", exe.display()));
         let mut env = null_mut();
         let have_env = CreateEnvironmentBlock(&mut env, token, 0) != 0;
         let mut desk = wide("winsta0\\default");
@@ -244,28 +245,31 @@ mod imp {
         let _ = std::thread::Builder::new()
             .name("keep-agent".into())
             .spawn(|| {
-                // Give the logon start (Run key) its chance first.
-                std::thread::sleep(std::time::Duration::from_secs(10));
                 let mut missing = 0u32;
+                // The session in which an agent has been seen: one that vanishes from it was
+                // ended and is brought back at once.
+                let mut seen = None;
                 loop {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    std::thread::sleep(std::time::Duration::from_millis(250));
                     unsafe {
                         let session = WTSGetActiveConsoleSessionId();
                         if session == u32::MAX || session == 0 {
-                            missing = 0;
+                            (missing, seen) = (0, None);
                             continue;
                         }
                         if agent_in(session) {
-                            missing = 0;
+                            (missing, seen) = (0, Some(session));
                             continue;
                         }
-                        // Gone for two checks in a row (not just restarting itself).
                         missing += 1;
-                        if missing < 2 {
+                        // Half a second (not just restarting itself); at sign-in ten seconds,
+                        // so the logon start gets its chance first.
+                        let restarted = seen == Some(session);
+                        if missing < if restarted { 2 } else { 40 } {
                             continue;
                         }
                         missing = 0;
-                        if launch(session) {
+                        if launch(session, restarted) {
                             tracing::info!("agent was not running in session {session}: started");
                         }
                     }

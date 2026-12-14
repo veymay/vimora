@@ -3,6 +3,9 @@ set -e
 if [ "$1" = remove ] || [ "$1" = purge ]; then
     rm -f /usr/local/bin/vimora-student /opt/vimora/bin/vimora-client
     rm -rf /opt/vimora/files
+    # Sleeping is allowed again.
+    systemctl unmask --runtime sleep.target suspend.target hibernate.target hybrid-sleep.target \
+        suspend-then-hibernate.target 2>/dev/null || true
     # Give the network back: our hosts block and browser policies.
     if [ -f /etc/hosts ]; then
         sed -i '/^# >>> vimora netcontrol/,/^# <<< vimora netcontrol/d' /etc/hosts

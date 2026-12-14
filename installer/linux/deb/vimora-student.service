@@ -1,0 +1,13 @@
+# The student program of one signed-in user: brought back within a second if it is ended.
+[Unit]
+Description=VIMORA student
+# Stops being restarted once Vimora is removed.
+ConditionPathExists=/opt/vimora/bin/vimora-student
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/opt/vimora/bin/vimora-student
+Restart=always
+RestartSec=1
+# Programs the teacher opened stay open when the student program restarts.
+KillMode=process
