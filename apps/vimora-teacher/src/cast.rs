@@ -51,6 +51,9 @@ fn parse_reply(data: &[u8]) -> Option<String> {
 #[derive(Default)]
 struct Found {
     boards: BTreeMap<Ipv4Addr, (String, Instant)>,
+    /// Every address a board ever answered from: asked directly as well, because Wi-Fi drops
+    /// broadcasts now and then.
+    known: std::collections::BTreeSet<Ipv4Addr>,
     /// The drawer looked at the list just now: keep asking the network.
     wanted: Option<Instant>,
     since: Option<Instant>,
@@ -87,17 +90,19 @@ fn discover(found: Arc<Mutex<Found>>) {
         let s = sock.as_ref().expect("bound above");
         if last_probe.is_none_or(|t| t.elapsed() > Duration::from_millis(700)) {
             last_probe = Some(Instant::now());
-            for ip in vimora_core::net::broadcast_targets() {
+            let known: Vec<Ipv4Addr> = found.lock().unwrap().known.iter().copied().collect();
+            for ip in vimora_core::net::broadcast_targets()
+                .into_iter()
+                .chain(known)
+            {
                 let _ = s.send_to(&probe(), (ip, DISCOVERY_PORT));
             }
         }
         if let Ok((n, SocketAddr::V4(from))) = s.recv_from(&mut buf) {
             if let Some(name) = parse_reply(&buf[..n]) {
-                found
-                    .lock()
-                    .unwrap()
-                    .boards
-                    .insert(*from.ip(), (name, Instant::now()));
+                let mut f = found.lock().unwrap();
+                f.known.insert(*from.ip());
+                f.boards.insert(*from.ip(), (name, Instant::now()));
             }
         }
     }
@@ -135,13 +140,14 @@ fn parse_state(line: &str) -> Option<State> {
 
 struct Running {
     board: Board,
+    paused: Arc<AtomicBool>,
     child: Arc<Mutex<Child>>,
     state: Arc<Mutex<State>>,
     stopping: Arc<AtomicBool>,
 }
 
 impl Running {
-    fn start(board: Board) -> Result<Running, String> {
+    fn start(board: Board, sound_on_board: bool) -> Result<Running, String> {
         if !cfg!(unix) {
             return Err("this computer's system cannot mirror to the board yet".into());
         }
@@ -150,6 +156,7 @@ impl Running {
         cmd.args(["-u", "-m", "hicast", "--connect"])
             .arg(board.ip.to_string())
             .arg("--touch")
+            .args(["--sound", if sound_on_board { "board" } else { "laptop" }])
             .env("PYTHONPATH", &dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -175,12 +182,20 @@ impl Running {
                 }
             }
         });
+        let paused = Arc::new(AtomicBool::new(false));
         let (st, stop, ch) = (state.clone(), stopping.clone(), child.clone());
+        let held = paused.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 tracing::info!("cast engine: {line}");
-                if let Some(s) = parse_state(&line) {
-                    *st.lock().unwrap() = s;
+                match line.as_str() {
+                    "[paused]" => held.store(true, Ordering::Relaxed),
+                    "[resumed]" => held.store(false, Ordering::Relaxed),
+                    _ => {
+                        if let Some(s) = parse_state(&line) {
+                            *st.lock().unwrap() = s;
+                        }
+                    }
                 }
             }
             let _ = errors.join();
@@ -194,10 +209,21 @@ impl Running {
         });
         Ok(Running {
             board,
+            paused,
             child,
             state,
             stopping,
         })
+    }
+
+    fn signal(&self, name: &str) {
+        #[cfg(unix)]
+        {
+            let pid = self.child.lock().unwrap().id().to_string();
+            let _ = Command::new("kill").args([name, &pid]).status();
+        }
+        #[cfg(not(unix))]
+        let _ = name;
     }
 
     /// Asks the engine to leave the board properly (it says goodbye to it); kills it if it
@@ -205,11 +231,7 @@ impl Running {
     fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
         let child = self.child.clone();
-        #[cfg(unix)]
-        {
-            let pid = child.lock().unwrap().id().to_string();
-            let _ = Command::new("kill").args(["-INT", &pid]).status();
-        }
+        self.signal("-INT");
         std::thread::spawn(move || {
             for _ in 0..40 {
                 if matches!(child.lock().unwrap().try_wait(), Ok(Some(_))) {
@@ -227,6 +249,8 @@ pub struct Manager {
     session: Mutex<Option<Running>>,
     /// A cast that could not even start: the board and why.
     broken: Mutex<Option<(Board, String)>>,
+    /// Desktop sound goes to the laptop instead of the board.
+    sound_on_laptop: AtomicBool,
 }
 
 pub fn manager() -> &'static Manager {
@@ -235,6 +259,7 @@ pub fn manager() -> &'static Manager {
         found: OnceLock::new(),
         session: Mutex::new(None),
         broken: Mutex::new(None),
+        sound_on_laptop: AtomicBool::new(false),
     })
 }
 
@@ -300,13 +325,48 @@ impl Manager {
 
     /// Mirrors the screen to `board` (ending any other cast first).
     pub fn connect(&self, board: Board) {
-        self.stop();
-        match Running::start(board.clone()) {
+        self.shutdown();
+        *self.broken.lock().unwrap() = None;
+        match Running::start(board.clone(), self.sound_on_board()) {
             Ok(r) => *self.session.lock().unwrap() = Some(r),
             Err(why) => {
                 tracing::warn!("cast to {}: {why}", board.name);
                 *self.broken.lock().unwrap() = Some((board, why));
             }
+        }
+    }
+
+    pub fn sound_on_board(&self) -> bool {
+        !self.sound_on_laptop.load(Ordering::Relaxed)
+    }
+
+    /// Moves the sound to the board or back; a running cast starts again with the new choice.
+    pub fn set_sound_on_board(&self, on: bool) {
+        self.sound_on_laptop.store(!on, Ordering::Relaxed);
+        let running = self
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| r.board.clone());
+        if let Some(board) = running {
+            self.connect(board);
+        }
+    }
+
+    /// Is the board held on a still picture?
+    pub fn paused(&self) -> bool {
+        self.session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|r| r.paused.load(Ordering::Relaxed))
+    }
+
+    /// Freezes the board on the current picture (to work unseen), or carries on.
+    pub fn toggle_pause(&self) {
+        if let Some(r) = self.session.lock().unwrap().as_ref() {
+            r.signal("-USR1");
         }
     }
 

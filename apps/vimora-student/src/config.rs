@@ -109,23 +109,41 @@ pub fn set_released(on: bool) {
     }
 }
 
-pub fn last_teacher() -> Option<String> {
+/// The addresses the teacher was reached at, newest first (one line each). A teacher computer
+/// often has several (cable and Wi-Fi, or a new lease): when its broadcasts do not arrive, any of
+/// the recent ones may still answer.
+pub fn recent_teachers() -> Vec<String> {
     dirs::config_dir()
         .map(|d| d.join("vimora").join("last-teacher"))
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `addr` first, the others behind it (without repeats), four at most.
+fn remember(addr: &str, older: &[String]) -> Vec<String> {
+    std::iter::once(addr.to_string())
+        .chain(older.iter().filter(|a| a.as_str() != addr).cloned())
+        .take(4)
+        .collect()
 }
 
 pub fn save_last_teacher(addr: &str) {
     if let Some(p) = dirs::config_dir().map(|d| d.join("vimora").join("last-teacher")) {
-        if last_teacher().as_deref() == Some(addr) {
+        let old = recent_teachers();
+        if old.first().is_some_and(|a| a == addr) {
             return;
         }
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, addr);
+        let _ = std::fs::write(p, remember(addr, &old).join("\n"));
     }
 }
 
@@ -175,4 +193,17 @@ pub fn save(cfg: &Config) -> anyhow::Result<PathBuf> {
     Err(last_err
         .map(Into::into)
         .unwrap_or_else(|| anyhow::anyhow!("no writable config location")))
+}
+
+#[cfg(test)]
+mod teacher_list_tests {
+    use super::remember;
+
+    #[test]
+    fn newest_first_without_repeats_and_at_most_four() {
+        let old: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        assert_eq!(remember("c", &old), ["c", "a", "b", "d"]);
+        assert_eq!(remember("e", &old), ["e", "a", "b", "c"]);
+        assert_eq!(remember("a", &[]), ["a"]);
+    }
 }

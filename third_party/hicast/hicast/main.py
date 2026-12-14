@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import socket
 import sys
@@ -21,6 +22,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--test-pattern", action="store_true", help="send videotestsrc instead of the screen")
     p.add_argument("--backend", choices=["auto", "wayland", "x11"], default="auto", help="screen capture backend")
     p.add_argument("--no-audio", action="store_true", help="do not send audio")
+    p.add_argument("--sound", choices=["both", "board", "laptop"], default="both",
+                   help="where desktop sound plays: board only (laptop silent), laptop only, or both")
     p.add_argument("--audio-test", action="store_true", help="send a 440 Hz tone instead of desktop audio")
     p.add_argument("--audio-codec", choices=["eld", "lc"], default="eld", help="AAC-ELD (like the original) or AAC-LC")
     p.add_argument("--width", type=int, default=1920, help="max width (default 1920)")
@@ -83,6 +86,7 @@ def cmd_connect(args) -> int:
     gi.require_version("GLib", "2.0")
     from gi.repository import GLib
 
+    from . import audio_route
     from .streamer import MirrorSession, State, StreamConfig
 
     ip = resolve_target(args.connect, args.timeout)
@@ -95,6 +99,14 @@ def cmd_connect(args) -> int:
     )
     loop = GLib.MainLoop()
     rc = {"code": 0}
+
+    # Sound on one side only: play into a private output and capture that one (see audio_route).
+    routing: dict = {}
+    if not args.no_audio and not args.audio_test and not args.test_pattern:
+        audio_route.restore(routing)  # leftovers of a run that was killed
+        if args.sound != "both":
+            cfg.audio_device = audio_route.prepare(routing)
+            (audio_route.to_board if args.sound == "board" else audio_route.to_laptop)(routing)
 
     def on_state(state, msg):
         print(f"[{state.value}] {msg}", flush=True)
@@ -110,6 +122,14 @@ def cmd_connect(args) -> int:
         return False
 
     session = MirrorSession(ip, cfg, on_state, on_stats)
+    paused = {"on": False}
+
+    def toggle_pause(*_a):
+        # SIGUSR1: freeze the board on the current picture, or carry on.
+        paused["on"] = not paused["on"]
+        session.set_paused(paused["on"])
+        print("[paused]" if paused["on"] else "[resumed]", flush=True)
+        return True
 
     def shutdown(*_a):
         print("\nstopping…", flush=True)
@@ -118,10 +138,24 @@ def cmd_connect(args) -> int:
 
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGINT, shutdown)
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, shutdown)
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, toggle_pause)
+    # The program that started us is gone (crashed, killed): do not mirror on for nobody.
+    parent = os.getppid()
+
+    def watch_parent():
+        if os.getppid() != parent:
+            shutdown()
+            return False
+        return True
+
+    GLib.timeout_add_seconds(2, watch_parent)
     if args.duration > 0:
         GLib.timeout_add(int(args.duration * 1000), shutdown)
     GLib.idle_add(lambda: (session.start(), False)[1])
-    loop.run()
+    try:
+        loop.run()
+    finally:
+        audio_route.restore(routing)
     return rc["code"]
 
 

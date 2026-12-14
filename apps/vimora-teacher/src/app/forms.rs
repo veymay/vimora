@@ -257,6 +257,43 @@ fn cast_body(ui: &mut egui::Ui, p: &Palette) {
         tr("Hisense (Hi投屏 / EShare) aqlli doska va televizorlar shu yerda chiqadi. Ekran ovoz bilan uzatiladi, doskadagi sensor kompyuterni boshqaradi. Doska va bu kompyuter bir tarmoqda bo'lishi kerak."),
     );
     ui.add_space(7.0);
+    // Where the sound plays, and (while casting) holding the board on a still picture.
+    let casting = matches!(current, Some((_, State::Casting)));
+    ui.horizontal(|ui| {
+        let on_board = m.sound_on_board();
+        if ui_kit::button(
+            ui,
+            Some(icons::VOLUME_2),
+            if on_board {
+                tr("Ovoz: doskada")
+            } else {
+                tr("Ovoz: kompyuterda")
+            },
+            Kind::Outline,
+        )
+        .clicked()
+        {
+            m.set_sound_on_board(!on_board);
+        }
+        if casting {
+            let paused = m.paused();
+            if ui_kit::button(
+                ui,
+                Some(if paused { icons::PLAY } else { icons::PAUSE }),
+                if paused {
+                    tr("Davom etish")
+                } else {
+                    tr("Rasmni muzlatish")
+                },
+                if paused { Kind::Primary } else { Kind::Outline },
+            )
+            .clicked()
+            {
+                m.toggle_pause();
+            }
+        }
+    });
+    ui.add_space(7.0);
     if devices.is_empty() {
         // An empty list: a calm picture instead of a paragraph.
         ui.add_space(28.0);

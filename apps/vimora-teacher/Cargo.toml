@@ -51,7 +51,7 @@ section = "education"
 priority = "optional"
 revision = ""
 depends = "$auto, libgl1, libxkbcommon0, libx11-6, libxcursor1, libxrandr2, libxi6"
-recommends = "pkexec | policykit-1, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-good, gstreamer1.0-plugins-base, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-pulseaudio, python3, python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, libfdk-aac2"
+recommends = "pkexec | policykit-1, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-good, gstreamer1.0-plugins-base, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-pulseaudio, python3, python3-gi, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, libfdk-aac2, pulseaudio-utils"
 maintainer-scripts = "../../installer/linux/deb/teacher/"
 assets = [
     ["target/release/vimora-teacher", "opt/vimora/bin/", "755"],
@@ -64,6 +64,7 @@ assets = [
     ["../../third_party/hicast/hicast/capture.py", "opt/vimora/hicast/hicast/", "644"],
     ["../../third_party/hicast/hicast/input.py", "opt/vimora/hicast/hicast/", "644"],
     ["../../third_party/hicast/hicast/aac.py", "opt/vimora/hicast/hicast/", "644"],
+    ["../../third_party/hicast/hicast/audio_route.py", "opt/vimora/hicast/hicast/", "644"],
     ["../../installer/linux/deb/vimora.desktop", "usr/share/applications/vimora.desktop", "644"],
     ["../../installer/linux/deb/vimora-autostart.desktop", "etc/xdg/autostart/vimora-teacher.desktop", "644"],
     ["../../assets/brand/vimora.svg", "usr/share/icons/hicolor/scalable/apps/vimora.svg", "644"],

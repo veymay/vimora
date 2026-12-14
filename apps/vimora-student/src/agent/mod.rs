@@ -308,9 +308,11 @@ pub async fn run(cfg: Config) -> Result<()> {
             Some(s) => targets.push(s.clone()),
             None if !targets.is_empty() => {}
             None => {
-                if let Some(last) = crate::config::last_teacher().filter(|l| !skip.contains(l)) {
-                    targets.push(last);
-                }
+                targets.extend(
+                    crate::config::recent_teachers()
+                        .into_iter()
+                        .filter(|l| !skip.contains(l)),
+                );
                 if let Ok(found) = tokio::time::timeout(
                     // A teacher that turned this PC away is skipped only for a while: look again
                     // every minute (an hour-long wait kept removed PCs out of sight).
@@ -337,15 +339,22 @@ pub async fn run(cfg: Config) -> Result<()> {
             // The session runs as its own task, so even a panic in it only ends that session.
             let (c, a, x, o) = (cfg.clone(), addr.clone(), ctx.clone(), ov_tx.clone());
             let started = Instant::now();
+            // Nobody answered at all (the teacher is restarting, or the address is an old one).
+            let mut nobody = false;
             match tokio::spawn(async move { session(&c, &a, &x, &o).await }).await {
                 Ok(Ok(())) => info!("teacher closed the connection"),
-                Ok(Err(e)) => warn!("session ended: {e:#}"),
+                Ok(Err(e)) => {
+                    nobody = unreachable_address(&e);
+                    warn!("session ended: {e:#}");
+                }
                 Err(e) => warn!("session crashed: {e}"),
             }
             let real = started.elapsed() > Duration::from_secs(10);
             connected |= real;
             // Turned away at the door, or unpaired during the session: give others a chance.
-            if !real || std::mem::take(&mut *UNPAIRED.lock().unwrap()) {
+            // An address where nobody answered is simply tried again (a teacher that was
+            // restarting used to be left alone for a minute and a half).
+            if (!real && !nobody) || std::mem::take(&mut *UNPAIRED.lock().unwrap()) {
                 ignored.insert(addr.clone(), Instant::now());
             }
             *ctx.uplink.lock().unwrap() = None;
@@ -367,6 +376,19 @@ pub async fn run(cfg: Config) -> Result<()> {
     }
 }
 
+/// Did the connection attempt find nobody at that address (as opposed to a teacher that answered
+/// and then turned us away)?
+fn unreachable_address(e: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable, TimedOut};
+    e.to_string().contains("connect timeout")
+        || e.downcast_ref::<std::io::Error>().is_some_and(|io| {
+            matches!(
+                io.kind(),
+                ConnectionRefused | HostUnreachable | NetworkUnreachable | TimedOut
+            )
+        })
+}
+
 /// Free mode: tells every teacher that announces itself "I am free" (`StudentMsg::Free`), every
 /// few seconds, until one of them claims this PC; returns that teacher's "ip:port".
 fn my_info(name: Option<String>) -> StudentInfo {
@@ -384,9 +406,7 @@ async fn free_mode(name: Option<String>) -> String {
     info!("free: waiting for a teacher to add this computer");
     // The teacher used last (if any) hears "I am free" even without its broadcasts.
     let mut teachers: std::collections::BTreeSet<String> = Default::default();
-    if let Some(last) = crate::config::last_teacher() {
-        teachers.insert(last);
-    }
+    teachers.extend(crate::config::recent_teachers());
     let mut last_hello = Instant::now() - Duration::from_secs(60);
     let say = |addr: String, info: StudentInfo| {
         tokio::spawn(async move {
