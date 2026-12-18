@@ -121,6 +121,39 @@ pub fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
     v
 }
 
+/// Every other address on this computer's own networks (at most 1022 per network; a bigger one
+/// is cut to the /22 around this computer). A broadcast datagram is dropped by many Wi-Fi access
+/// points (sleeping phones and laptops), a datagram straight to the computer is not.
+pub fn subnet_hosts() -> Vec<std::net::Ipv4Addr> {
+    let ifaces = if_addrs::get_if_addrs().unwrap_or_default();
+    let own: Vec<u32> = ifaces
+        .iter()
+        .filter_map(|i| match &i.addr {
+            if_addrs::IfAddr::V4(a) => Some(u32::from(a.ip)),
+            _ => None,
+        })
+        .collect();
+    let mut out: Vec<std::net::Ipv4Addr> = vec![];
+    for iface in ifaces {
+        let if_addrs::IfAddr::V4(a) = iface.addr else {
+            continue;
+        };
+        if a.ip.is_loopback() || a.ip.is_link_local() || a.ip.is_unspecified() {
+            continue;
+        }
+        let me = u32::from(a.ip);
+        let mask = u32::from(a.netmask).max(0xFFFF_FC00);
+        let (first, last) = (me & mask, me | !mask);
+        for n in first.saturating_add(1)..last {
+            let ip = std::net::Ipv4Addr::from(n);
+            if !own.contains(&n) && !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
 /// Is `ip` still one of this computer's addresses? A session whose local address is gone (the
 /// network changed: another Wi-Fi, a cable pulled, a new lease) is dead; waiting for a timeout to
 /// find out only keeps the computer out of the list for longer.
@@ -175,5 +208,21 @@ mod bcast_tests {
         let t = super::broadcast_targets();
         println!("targets: {t:?}");
         assert_eq!(t[0], std::net::Ipv4Addr::BROADCAST);
+    }
+}
+
+#[cfg(test)]
+mod subnet_tests {
+    #[test]
+    fn hosts_never_include_this_computer() {
+        let mine: Vec<_> = if_addrs::get_if_addrs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|i| i.ip())
+            .collect();
+        for ip in super::subnet_hosts() {
+            assert!(!mine.contains(&std::net::IpAddr::V4(ip)));
+            assert!(!ip.is_loopback() && !ip.is_broadcast());
+        }
     }
 }

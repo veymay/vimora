@@ -1661,6 +1661,15 @@ pub fn scan(teacher_port: u16) {
                 let _ = s.send_to(&data, (ip, vimora_core::DISCOVERY_PORT));
             }
         }
+        // And straight to every address on the network (in small bursts, so no queue
+        // overflows): a broadcast alone is lost on many Wi-Fi networks, the scan then found a
+        // different set of computers every time.
+        for (i, ip) in vimora_core::net::subnet_hosts().into_iter().enumerate() {
+            let _ = s.send_to(&data, (ip, vimora_core::DISCOVERY_PORT));
+            if i % 64 == 63 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
     }
 }
 
