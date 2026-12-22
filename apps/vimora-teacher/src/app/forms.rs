@@ -545,7 +545,7 @@ pub(super) fn dialog_body(
     let wide = |ui: &mut egui::Ui, s: &mut String, hint: &str| {
         ui.add(
             ui_kit::text_field(s)
-                .hint_text(hint)
+                .hint_text(ui_kit::hint(hint))
                 .desired_width(f32::INFINITY),
         )
     };
@@ -767,7 +767,7 @@ pub(super) fn dialog_body(
         Dialog::Room { name, .. } => {
             let r = ui.add(
                 ui_kit::text_field(name)
-                    .hint_text("204-XONA")
+                    .hint_text(ui_kit::hint(tr("Xona nomi")))
                     .desired_width(f32::INFINITY),
             );
             // Room names are always in capitals, as they are typed.
@@ -849,13 +849,13 @@ fn terminal_tab(
     ui.add_space(8.0);
     ui.add(
         ui_kit::text_area(code)
-            .hint_text(if *shell == 1 {
+            .hint_text(ui_kit::hint(if *shell == 1 {
                 "ipconfig /all"
             } else if *shell == 2 {
                 "uname -a"
             } else {
                 "Get-Process"
-            })
+            }))
             .desired_rows(4)
             .desired_width(f32::INFINITY)
             .font(egui::TextStyle::Monospace),
@@ -1000,7 +1000,7 @@ fn launch_site(
 ) {
     let r = ui.add(
         ui_kit::text_field(url)
-            .hint_text(tr("Sayt yoki qidiruv"))
+            .hint_text(ui_kit::hint(tr("Sayt yoki qidiruv")))
             .desired_width(f32::INFINITY),
     );
     if ui.memory(|m| m.focused().is_none()) {
@@ -1577,7 +1577,7 @@ fn commit_section(ui: &mut egui::Ui, p: &Palette, f: &mut ShadowForm<'_>, cx: &F
             let plus = ui_kit::button(ui, Some(icons::PLUS), tr("Qo'shish"), Kind::Outline);
             let r = ui.add(
                 ui_kit::text_field(f.manual)
-                    .hint_text(tr("D:\\Darslar"))
+                    .hint_text(ui_kit::hint(tr("D:\\Darslar")))
                     .desired_width(ui.available_width()),
             );
             let enter =
@@ -1679,7 +1679,7 @@ pub(super) fn rename_form(
             |ui| {
                 ui.add(
                     ui_kit::text_field(alias)
-                        .hint_text(key)
+                        .hint_text(ui_kit::hint(key))
                         .desired_width(240.0),
                 );
             },
@@ -1706,7 +1706,7 @@ pub(super) fn rename_form(
                 )),
                 |ui| {
                     let mut t = ui_kit::text_field(system_name)
-                        .hint_text("PC-12")
+                        .hint_text(ui_kit::hint("PC-12"))
                         .desired_width(240.0);
                     if !ok {
                         t = t.text_color(p.danger);
@@ -2635,7 +2635,7 @@ fn block_list(
             let add = ui_kit::button(ui, Some(icons::PLUS), tr("Qo'shish"), Kind::Outline);
             let r = ui.add(
                 ui_kit::text_field(entry)
-                    .hint_text(hint)
+                    .hint_text(ui_kit::hint(hint))
                     .desired_width(ui.available_width()),
             );
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -3180,7 +3180,7 @@ pub(super) fn net_form(
                     |ui| {
                         let r = ui.add(
                             ui_kit::text_field(&mut extra.ports)
-                                .hint_text("25, 6881")
+                                .hint_text(ui_kit::hint("25, 6881"))
                                 .desired_width(200.0),
                         );
                         if r.changed() {
@@ -3313,7 +3313,7 @@ pub(super) fn chat_form(
                 .id(egui::Id::new("chat-input"))
                 .frame(false)
                 .margin(vec2(0.0, 0.0))
-                .hint_text(tr("Xabar yozing…"))
+                .hint_text(ui_kit::hint(tr("Xabar yozing…")))
                 .desired_rows(1)
                 .vertical_align(egui::Align::Center)
                 .desired_width(edit_rect.width() - 20.0)
@@ -3566,6 +3566,24 @@ fn free_pcs_form(
     ui.painter()
         .rect(bar, Rounding::ZERO, p.bg, Stroke::new(1.0_f32, p.line));
     let status = tf!("{n} ta kompyuter topildi", n = free.len());
+    let remaining = tf!(
+        "Skanerlanmoqda… {s} s",
+        s = (SCANNING - since).max(0.0).ceil() as u32
+    );
+    if scanning {
+        // How far the scan is: a bar along the bottom of the row, full when it ends.
+        let done = (since / SCANNING).clamp(0.0, 1.0);
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                pos2(bar.left(), bar.bottom() - 4.0),
+                vec2(bar.width() * done, 4.0),
+            ),
+            Rounding::ZERO,
+            p.accent,
+        );
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(60));
+    }
     ui_kit::progress(
         ui,
         Rect::from_min_max(
@@ -3573,7 +3591,7 @@ fn free_pcs_form(
             pos2(bar.right() - 220.0, bar.bottom()),
         ),
         if scanning {
-            ui_kit::Progress::Waiting(tr("Skanerlanmoqda…"))
+            ui_kit::Progress::Idle(&remaining, p.text)
         } else if free.is_empty() {
             ui_kit::Progress::Idle(tr("Yangi kompyuter topilmadi"), p.muted)
         } else {

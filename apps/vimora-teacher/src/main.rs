@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex, RwLock};
 /// factor, so the layout area stays 1120 × 700.
 pub const UI_SCALE: f32 = 1.06;
 pub const MIN_WINDOW: [f32; 2] = [1120.0 * UI_SCALE, 700.0 * UI_SCALE];
+/// How far the window (and with it the interface) may be shrunk, as a part of [`MIN_WINDOW`].
+pub const MIN_SCALE: f32 = 0.72;
 
 fn main() -> eframe::Result<()> {
     // Ubuntu Wayland: a native Wayland window can't be un-minimized or focused by the app, so the
@@ -69,13 +71,8 @@ fn main() -> eframe::Result<()> {
         .with_title(vimora_ui::tr("VIMORA — O'qituvchi"))
         .with_app_id("vimora-teacher")
         .with_inner_size(MIN_WINDOW)
-        .with_min_inner_size(MIN_WINDOW)
-        // Capped to the fixed size while windowed (so edges can't grow it); the cap is lifted
-        // only for fullscreen (`toggle_fullscreen`).
-        .with_max_inner_size(MIN_WINDOW)
-        // Resizable from the start: fullscreen then happens in one step, from where the window
-        // is (making it resizable first made X11 window managers move it to the corner). The
-        // size itself stays fixed: `keep_window_size` snaps it back.
+        // It may be made smaller (the whole interface then scales down with it) or bigger.
+        .with_min_inner_size([MIN_WINDOW[0] * MIN_SCALE, MIN_WINDOW[1] * MIN_SCALE])
         .with_resizable(true)
         .with_maximize_button(true);
     if let Ok(icon) =

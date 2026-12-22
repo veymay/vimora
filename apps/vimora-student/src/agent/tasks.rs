@@ -20,8 +20,11 @@ pub(super) fn capture_loop(
     let mut last_cursor = u8::MAX;
     let mut clip = crate::clip::Watch::new();
     let mut clip_at = Instant::now();
+    let mut awake = crate::power::ScreenOn::default();
     while !stop.load(Ordering::Relaxed) {
         let c = *cfg.lock().unwrap();
+        // Watched live: the screen stays on (a screen that is off gives a black picture).
+        awake.set(c.interval_ms > 0 && c.interval_ms <= 250);
         // Live view (and what the teacher casts to the class): the pointer is in the picture.
         cap.set_cursor(c.interval_ms > 0 && c.interval_ms <= 250);
         // Live view: tell the teacher which pointer shape the student sees.

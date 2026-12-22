@@ -259,7 +259,7 @@ pub(super) fn schedule_page(ui: &mut egui::Ui, p: &Palette, c: &mut crate::confi
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let r = ui.add(
                                     ui_kit::text_field(&mut s.time)
-                                        .hint_text("08:00")
+                                        .hint_text(ui_kit::hint("08:00"))
                                         .desired_width(70.0),
                                 );
                                 if r.changed() {
@@ -476,11 +476,11 @@ pub(super) fn secret_row(
                 });
                 let r = ui.add(
                     ui_kit::password_field(&mut text)
-                        .hint_text(if digits_only {
+                        .hint_text(ui_kit::hint(if digits_only {
                             tr("4–8 raqam")
                         } else {
                             tr("Kamida 4 ta belgi")
-                        })
+                        }))
                         .desired_width(ui.available_width()),
                 );
                 if r.changed() && digits_only {

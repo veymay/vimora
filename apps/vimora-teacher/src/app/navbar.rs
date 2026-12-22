@@ -183,6 +183,26 @@ fn divider(ui: &mut egui::Ui, p: &Palette, h: f32) {
     );
 }
 
+/// A clickable piece of the status bar's text line.
+fn status_link(ui: &mut egui::Ui, p: &Palette, icon: Option<&str>, label: &str) -> egui::Response {
+    let text = match icon {
+        Some(i) => format!("{i} {label}"),
+        None => label.to_string(),
+    };
+    let g = ui_kit::caps(ui, &text, 10.5, ui_kit::mono_bold(), p.accent_ink);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 16.0, STATUS_BTN_H), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect(r, Rounding::ZERO, p.hover, Stroke::new(1.0_f32, p.accent));
+    }
+    ui.painter().galley(
+        pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0),
+        g,
+        p.accent_ink,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// One entry of the toolbar's action strip.
 struct Act {
     icon: &'static str,
@@ -343,14 +363,18 @@ impl TeacherApp {
         );
         c.spacing_mut().item_spacing.x = 6.0;
         c.label(RichText::new(icons::SEARCH).size(14.0).color(p.faint));
-        c.add(
+        let field = c.add(
             egui::TextEdit::singleline(&mut self.search)
-                .hint_text(tr("Qidirish…"))
+                .hint_text(ui_kit::hint(tr("Qidirish…")))
                 .frame(false)
                 .vertical_align(Align::Center)
                 .desired_width(150.0)
                 .clip_text(true),
         );
+        if field.has_focus() || ui.rect_contains_pointer(r) {
+            ui.painter()
+                .rect_stroke(r, Rounding::ZERO, Stroke::new(1.0_f32, p.accent));
+        }
     }
 
     // ── Row 2: room tabs + search ────────────────────────────────────────────
@@ -438,9 +462,11 @@ impl TeacherApp {
                     ui.spacing_mut().item_spacing.x = BTN_GAP;
 
                     // Left: online count
-                    let g = ui.painter().layout_no_wrap(
-                        tf!("{on} / {all}", on = online, all = total),
-                        FontId::new(11.5, ui_kit::mono_bold()),
+                    let g = ui_kit::caps(
+                        ui,
+                        &tf!("{on} / {all} onlayn", on = online, all = total),
+                        10.5,
+                        ui_kit::mono_bold(),
                         p.text,
                     );
                     let (sr, sresp) =
@@ -466,21 +492,12 @@ impl TeacherApp {
                     // New computers (in no teacher yet) waiting to be added.
                     let free = self.hub.lock().unwrap().free_now().len();
                     if free > 0 {
-                        ui.add_space(12.0);
-                        let r = ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new(with_icon(
-                                        icons::PLUS,
-                                        &tf!("{n} ta yangi kompyuter", n = free),
-                                    ))
-                                    .size(12.5)
-                                    .color(p.accent_ink),
-                                )
-                                .frame(false),
-                            )
-                            .tip(tr("Hali qo'shilmagan kompyuterlar: qo'shish uchun bosing"));
-                        if r.clicked() {
+                        divider(ui, p, h);
+                        let label = tf!("{n} ta yangi kompyuter", n = free);
+                        if status_link(ui, p, Some(icons::PLUS), &label)
+                            .tip(tr("Hali qo'shilmagan kompyuterlar: qo'shish uchun bosing"))
+                            .clicked()
+                        {
                             self.open_dialog(Dialog::scan());
                         }
                         ui.ctx()
@@ -494,36 +511,10 @@ impl TeacherApp {
                     };
                     let jobs = super::forms::collect_jobs(all, &self.hub, &latest);
                     if !jobs.is_empty() {
-                        ui.add_space(12.0);
+                        divider(ui, p, h);
                         let label = tf!("{n} ta jarayon", n = jobs.len());
-                        let g = ui.painter().layout_no_wrap(
-                            label,
-                            FontId::proportional(12.5),
-                            p.accent_ink,
-                        );
-                        let (jr, jresp) = ui.allocate_exact_size(
-                            vec2(g.size().x + 30.0, STATUS_H),
-                            Sense::click(),
-                        );
-                        if jresp.hovered() {
-                            ui.painter().rect_filled(jr, Rounding::ZERO, p.hover);
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        egui::Spinner::new().size(13.0).color(p.accent).paint_at(
-                            ui,
-                            Rect::from_center_size(
-                                pos2(jr.left() + 14.0, jr.center().y),
-                                vec2(13.0, 13.0),
-                            ),
-                        );
-                        ui.painter().galley(
-                            pos2(jr.left() + 26.0, jr.center().y - g.size().y / 2.0),
-                            g,
-                            p.accent_ink,
-                        );
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(100));
-                        if jresp
+                        let resp = status_link(ui, p, Some(icons::REFRESH_CW), &label);
+                        if resp
                             .tip(tr("Tugallanmagan jarayonlar: batafsil ko'rish uchun bosing"))
                             .clicked()
                         {
@@ -634,78 +625,22 @@ impl TeacherApp {
                             .tip(tr("Ro'yxat"))
                             .clicked()
                         {
-                            self.cfg.write().unwrap().view = ViewMode::List;
+                            let mut c = self.cfg.write().unwrap();
+                            c.view = ViewMode::List;
+                            config::save(&c);
                         }
                         if btn(icons::LAYOUT_GRID, "", view == ViewMode::Grid)
                             .show(ui, p)
                             .tip(tr("Katakchalar"))
                             .clicked()
                         {
-                            self.cfg.write().unwrap().view = ViewMode::Grid;
+                            let mut c = self.cfg.write().unwrap();
+                            c.view = ViewMode::Grid;
+                            config::save(&c);
                         }
 
-                        // Close every open program on the picked computers (all online ones when
-                        // none is picked).
-                        {
-                            divider(ui, p, h);
-                            if btn(icons::APP_WINDOW, "", false)
-                                .show(ui, p)
-                                .tip(tr("Barcha oynalarni yopish"))
-                                .clicked()
-                            {
-                                let ids = self.targets(all);
-                                if !ids.is_empty() {
-                                    let n = ids.len();
-                                    self.ask(
-                                        tr("Barcha oynalar yopilsinmi?"),
-                                        tf!(
-                                            "{n} ta kompyuterda ochiq dasturlarning hammasi yopiladi. Saqlanmagan ish bo'lsa, dastur o'zi so'raydi.",
-                                            n = n
-                                        ),
-                                        tr("Yopish"),
-                                        ConfirmAction::CloseWindows(ids),
-                                    );
-                                }
-                            }
-                        }
-                        // The system's wireless display list (smart boards): the screen goes there
-                        // with the pointer and the board's touch, whatever the program.
-                        {
-                            divider(ui, p, h);
-                            let casting = crate::cast::manager()
-                                .current()
-                                .is_some_and(|(_, s)| s == crate::cast::State::Casting);
-                            if btn(icons::CAST, "", casting)
-                                .show(ui, p)
-                                .tip(tr("Simsiz displeyga uzatish (aqlli doska)"))
-                                .clicked()
-                            {
-                                self.open_dialog(Dialog::Cast);
-                            }
-                        }
-                        // Live screens on / off: with it off the cards show a plain icon and the
-                        // computers send no pictures.
-                        {
-                            divider(ui, p, h);
-                            let live = self.cfg.read().unwrap().live_screens;
-                            let (ic, tip) = if live {
-                                (
-                                    icons::MONITOR_PLAY,
-                                    tr("Jonli ekranlar yoniq — bosib o'chiring"),
-                                )
-                            } else {
-                                (
-                                    icons::MONITOR_OFF,
-                                    tr("Jonli ekranlar o'chiq — bosib yoqing"),
-                                )
-                            };
-                            if btn(ic, "", live).show(ui, p).tip(tip).clicked() {
-                                self.set_live_screens(!live);
-                            }
-                        }
                         // Zoom (cards only; right to left: + , 100 % , -)
                         if view == ViewMode::Grid {
-                            divider(ui, p, h);
                             let cols = self.columns();
                             let mut plus = btn(icons::PLUS, "", false);
                             plus.enabled = cols > MIN_COLUMNS;
@@ -734,6 +669,63 @@ impl TeacherApp {
                             minus.enabled = cols < MAX_COLUMNS;
                             if minus.show(ui, p).tip(tr("Kichiklashtirish")).clicked() {
                                 self.set_columns(cols + 1);
+                            }
+                        }
+                        divider(ui, p, h);
+                        // Close every open program on the picked computers (all online ones when
+                        // none is picked).
+                        {
+                            if btn(icons::APP_WINDOW, "", false)
+                                .show(ui, p)
+                                .tip(tr("Barcha oynalarni yopish"))
+                                .clicked()
+                            {
+                                let ids = self.targets(all);
+                                if !ids.is_empty() {
+                                    let n = ids.len();
+                                    self.ask(
+                                        tr("Barcha oynalar yopilsinmi?"),
+                                        tf!(
+                                            "{n} ta kompyuterda ochiq dasturlarning hammasi yopiladi. Saqlanmagan ish bo'lsa, dastur o'zi so'raydi.",
+                                            n = n
+                                        ),
+                                        tr("Yopish"),
+                                        ConfirmAction::CloseWindows(ids),
+                                    );
+                                }
+                            }
+                        }
+                        // The system's wireless display list (smart boards): the screen goes there
+                        // with the pointer and the board's touch, whatever the program.
+                        {
+                            let casting = crate::cast::manager()
+                                .current()
+                                .is_some_and(|(_, s)| s == crate::cast::State::Casting);
+                            if btn(icons::CAST, "", casting)
+                                .show(ui, p)
+                                .tip(tr("Simsiz displeyga uzatish (aqlli doska)"))
+                                .clicked()
+                            {
+                                self.open_dialog(Dialog::Cast);
+                            }
+                        }
+                        // Live screens on / off: with it off the cards show a plain icon and the
+                        // computers send no pictures.
+                        {
+                            let live = self.cfg.read().unwrap().live_screens;
+                            let (ic, tip) = if live {
+                                (
+                                    icons::MONITOR_PLAY,
+                                    tr("Jonli ekranlar yoniq — bosib o'chiring"),
+                                )
+                            } else {
+                                (
+                                    icons::MONITOR_OFF,
+                                    tr("Jonli ekranlar o'chiq — bosib yoqing"),
+                                )
+                            };
+                            if btn(ic, "", live).show(ui, p).tip(tip).clicked() {
+                                self.set_live_screens(!live);
                             }
                         }
                     });

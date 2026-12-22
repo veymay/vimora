@@ -429,7 +429,7 @@ fn overview(ui: &mut egui::Ui, p: &Palette, s: &SystemInfo) {
 fn processes(ui: &mut egui::Ui, p: &Palette, s: &SystemInfo, f: MachineForm<'_>) {
     ui.add(
         ui_kit::text_field(f.filter)
-            .hint_text(tr("Qidirish…"))
+            .hint_text(ui_kit::hint(tr("Qidirish…")))
             .desired_width(ui.available_width()),
     );
     ui.add_space(8.0);
@@ -720,7 +720,7 @@ fn services(ui: &mut egui::Ui, p: &Palette, s: &vimora_core::SecurityInfo, f: Ma
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.add(
             ui_kit::text_field(f.filter)
-                .hint_text(tr("Qidirish…"))
+                .hint_text(ui_kit::hint(tr("Qidirish…")))
                 .desired_width(ui.available_width() - 40.0),
         );
         if ui_kit::icon_cell(ui, icons::REFRESH_CW, ui_kit::CONTROL_H, false)
@@ -839,7 +839,7 @@ fn programs(ui: &mut egui::Ui, p: &Palette, f: MachineForm<'_>, cx: &FormCtx<'_>
             }
             ui.add(
                 ui_kit::text_field(f.filter)
-                    .hint_text(tr("Qidirish…"))
+                    .hint_text(ui_kit::hint(tr("Qidirish…")))
                     .desired_width(ui.available_width()),
             );
         },

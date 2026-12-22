@@ -81,7 +81,14 @@ pub(super) fn status_badges(ui: &egui::Ui, p: &Palette, s: &StudentStatus) -> Ve
         }
     };
     let mut out = vec![make(None, tr("Onlayn"), p.muted)];
+    // Shadow Defender that would not tell its state is not shown as "off".
+    let unknown = s.shield_note.as_deref().is_some_and(|n| n.contains("[?]"));
     let extra: Option<(&'static str, String, Color32)> = match s.freeze {
+        FreezeState::Thawed if unknown => Some((
+            icons::TRIANGLE_ALERT,
+            tr("Holati noma'lum").into(),
+            p.warning,
+        )),
         FreezeState::Frozen => {
             let pct = s.shield_usage.map(|u| u.percent()).unwrap_or(0);
             let col = if pct >= 90 {
@@ -176,7 +183,7 @@ const ROW_H: f32 = 36.0;
 /// whole title; the extra ones appear, in this order, while the window has room for them.
 fn list_columns(width: f32) -> Vec<(Col, f32)> {
     let mut cols = vec![
-        (Col::Num, 48.0),
+        (Col::Num, 76.0),
         (Col::Thumb, 62.0),
         (Col::Name, 170.0),
         (Col::Status, 140.0),
@@ -353,8 +360,38 @@ impl TeacherApp {
             let ink = if active { p.accent_ink } else { p.faint };
             let g = ui_kit::caps(ui, col.title(), 9.5, ui_kit::mono(), ink);
             let gw = g.size().x;
+            // The number column's header: a box that picks every listed computer (or none).
+            let mut title_x = x0 + 8.0;
+            if *col == Col::Num {
+                let area = Rect::from_min_size(pos2(x0, head.top()), vec2(34.0, head.height()));
+                let tick = ui
+                    .interact(area, egui::Id::new("tick-all"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .tip(tr("Hammasini belgilash"));
+                let picked = visible
+                    .iter()
+                    .filter(|v| self.selected.contains(&v.id))
+                    .count();
+                let all = !visible.is_empty() && picked == visible.len();
+                ui_kit::paint_check(
+                    ui.painter(),
+                    p,
+                    Rect::from_center_size(pos2(x0 + 17.0, head.center().y), vec2(16.0, 16.0)),
+                    all,
+                    !all && picked > 0,
+                    tick.hovered(),
+                );
+                if tick.clicked() {
+                    if all {
+                        self.selected.clear();
+                    } else {
+                        self.selected = visible.iter().map(|v| v.id).collect();
+                    }
+                }
+                title_x = x0 + 36.0;
+            }
             ui.painter()
-                .galley(pos2(x0 + 8.0, head.center().y - g.size().y / 2.0), g, ink);
+                .galley(pos2(title_x, head.center().y - g.size().y / 2.0), g, ink);
             let Some(resp) = resp else { continue };
             let mut icon_x = x0 + 8.0 + gw + 6.0;
             if let Some(desc) = ordered_by {
@@ -439,7 +476,7 @@ impl TeacherApp {
                                 };
                                 let r = ui.add(
                                     ui_kit::text_field(text)
-                                        .hint_text(tr("Qidirish…"))
+                                        .hint_text(ui_kit::hint(tr("Qidirish…")))
                                         .desired_width(f32::INFINITY),
                                 );
                                 if ui.memory(|m| m.focused().is_none()) {
@@ -551,7 +588,7 @@ impl TeacherApp {
 
     #[allow(clippy::too_many_arguments)]
     fn list_row(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         p: &Palette,
         v: &View,
@@ -608,7 +645,27 @@ impl TeacherApp {
                         ui_kit::mono_bold(),
                         p.on_accent,
                     );
-                    let tag = Rect::from_min_size(pos2(inner.left(), cy - 11.0), vec2(34.0, 22.0));
+                    // A check box in front of the number: picks several without Ctrl.
+                    let area = Rect::from_min_size(pos2(x0, rect.top()), vec2(34.0, ROW_H));
+                    let tick = ui
+                        .interact(area, egui::Id::new(("tick", v.id)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui_kit::paint_check(
+                        &painter,
+                        p,
+                        Rect::from_center_size(pos2(inner.left() + 9.0, cy), vec2(16.0, 16.0)),
+                        selected,
+                        false,
+                        tick.hovered(),
+                    );
+                    if tick.clicked() {
+                        if !self.selected.remove(&v.id) {
+                            self.selected.insert(v.id);
+                        }
+                        self.anchor = Some(v.id);
+                    }
+                    let tag =
+                        Rect::from_min_size(pos2(inner.left() + 28.0, cy - 11.0), vec2(34.0, 22.0));
                     painter.rect_filled(tag, Rounding::ZERO, p.accent);
                     painter.galley(tag.center() - num.size() / 2.0, num, p.on_accent);
                 }

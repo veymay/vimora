@@ -293,9 +293,13 @@ pub(super) async fn session(
             let msg: TeacherMsg = match if let Some(m) = carry.take() {
                 Ok(m)
             } else {
+                // One read for the whole wait: the tick below must not throw away a message
+                // that is half read (a big frame), or the stream is garbage from then on.
+                let read = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd));
+                tokio::pin!(read);
                 loop {
                     tokio::select! {
-                        r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => {
+                        r = &mut read => {
                             break r.context("teacher timed out")?;
                         }
                         _ = goodbye.notified() => bail!("o'qituvchidan ajratildi"),

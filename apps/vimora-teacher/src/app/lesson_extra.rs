@@ -183,7 +183,7 @@ pub(super) fn poll(ui: &mut egui::Ui, p: &Palette, l: &mut Lesson, cx: &FormCtx<
     caption(ui, p, tr("Savol"));
     ui.add(
         ui_kit::text_field(&mut l.poll_q)
-            .hint_text(tr("Savol"))
+            .hint_text(ui_kit::hint(tr("Savol")))
             .desired_width(ui.available_width()),
     );
     ui.add_space(7.0);
@@ -506,7 +506,7 @@ pub(super) fn test(ui: &mut egui::Ui, p: &Palette, l: &mut Lesson, cx: &FormCtx<
     caption(ui, p, tr("Test nomi"));
     ui.add(
         ui_kit::text_field(&mut t.def.title)
-            .hint_text(tr("Dars mavzusi"))
+            .hint_text(ui_kit::hint(tr("Dars mavzusi")))
             .desired_width(ui.available_width()),
     );
     ui.add_space(6.0);
@@ -572,14 +572,14 @@ pub(super) fn test(ui: &mut egui::Ui, p: &Palette, l: &mut Lesson, cx: &FormCtx<
                 ui.add_space(6.0);
                 ui.add(
                     ui_kit::text_field(&mut q.text)
-                        .hint_text(tr("Savol matni"))
+                        .hint_text(ui_kit::hint(tr("Savol matni")))
                         .desired_width(ui.available_width()),
                 );
                 ui.add_space(6.0);
                 if q.options.is_empty() {
                     ui.add(
                         ui_kit::text_field(correct)
-                            .hint_text(tr("Javob"))
+                            .hint_text(ui_kit::hint(tr("Javob")))
                             .desired_width(ui.available_width()),
                     );
                 } else {
@@ -606,7 +606,7 @@ pub(super) fn test(ui: &mut egui::Ui, p: &Palette, l: &mut Lesson, cx: &FormCtx<
                                 let fw = (w - ui_kit::CONTROL_H - 6.0).max(40.0);
                                 let r = ui.add(
                                     ui_kit::text_field(o)
-                                        .hint_text(tr("Variant"))
+                                        .hint_text(ui_kit::hint(tr("Variant")))
                                         .desired_width(fw),
                                 );
                                 if oi >= 2 && inner_x(ui, r.rect, "Olib tashlash") {
@@ -681,7 +681,7 @@ pub(super) fn timer(ui: &mut egui::Ui, p: &Palette, l: &mut Lesson, cx: &FormCtx
     caption(ui, p, tr("Dars maqsadi"));
     ui.add(
         ui_kit::text_field(&mut l.goal)
-            .hint_text(tr("Maqsad"))
+            .hint_text(ui_kit::hint(tr("Maqsad")))
             .desired_width(ui.available_width()),
     );
     ui.add_space(6.0);

@@ -262,9 +262,10 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     for (w, fill, stroke, fg) in [
         (&mut v.widgets.noninteractive, p.card, p.line, p.muted),
         (&mut v.widgets.inactive, p.sunken, p.line_strong, p.text),
-        (&mut v.widgets.hovered, p.hover, p.line_strong, p.strong),
-        (&mut v.widgets.active, p.sunken, p.line_strong, p.strong),
-        (&mut v.widgets.open, p.sunken, p.line_strong, p.strong),
+        // Under the pointer, pressed or open: the border takes the primary colour.
+        (&mut v.widgets.hovered, p.hover, p.accent, p.strong),
+        (&mut v.widgets.active, p.sunken, p.accent, p.strong),
+        (&mut v.widgets.open, p.sunken, p.accent, p.strong),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
@@ -488,8 +489,9 @@ pub fn button_w(ui: &mut Ui, icon: Option<&str>, label: &str, kind: Kind, min_w:
         (Kind::Outline | Kind::Ghost, true) => p.hover,
         _ => fill,
     };
-    let stroke = if hovered && kind == Kind::Ghost {
-        Stroke::new(1.0_f32, p.line)
+    // Under the pointer every button gets a border of the primary colour.
+    let stroke = if hovered {
+        Stroke::new(1.0_f32, p.accent)
     } else {
         stroke
     };
@@ -554,6 +556,13 @@ pub fn icon_cell(ui: &mut Ui, icon: &str, height: f32, active: bool) -> Response
         let r = rect;
         ui.painter()
             .rect_filled(r, Rounding::ZERO, if active { p.sunken } else { p.hover });
+        if resp.hovered() {
+            ui.painter().rect_stroke(
+                r.shrink(0.5),
+                Rounding::ZERO,
+                Stroke::new(1.0_f32, p.accent),
+            );
+        }
     }
     let col = if active {
         p.accent_ink
@@ -660,7 +669,14 @@ impl<'a> TabParts<'a> {
                 rect,
                 Rounding::ZERO,
                 p.card,
-                Stroke::new(1.0_f32, p.line_strong),
+                Stroke::new(
+                    1.0_f32,
+                    if resp.hovered() {
+                        p.accent
+                    } else {
+                        p.line_strong
+                    },
+                ),
             );
         }
         let ink = if lit { p.strong } else { p.muted };
@@ -873,6 +889,46 @@ pub fn password_field(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
 /// Multi-line text input with the same padding as [`text_field`].
 pub fn text_area(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
     egui::TextEdit::multiline(text).margin(INPUT_MARGIN)
+}
+
+/// A placeholder: a quiet grey that can't be taken for typed text (the theme's text colour
+/// override would otherwise paint it like the text).
+pub fn hint(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).color(Color32::from_rgb(0x7f, 0x7e, 0x77))
+}
+
+/// A check box painted into `rect` (square): ticked, partly (a dash) or empty.
+pub fn paint_check(
+    painter: &egui::Painter,
+    p: &Palette,
+    rect: Rect,
+    checked: bool,
+    partly: bool,
+    hovered: bool,
+) {
+    let on = checked || partly;
+    painter.rect(
+        rect,
+        Rounding::ZERO,
+        if on { p.accent } else { p.sunken },
+        Stroke::new(
+            1.0_f32,
+            if on || hovered {
+                p.accent
+            } else {
+                p.line_strong
+            },
+        ),
+    );
+    if on {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            if checked { icons::CHECK } else { icons::MINUS },
+            FontId::proportional(rect.height() - 3.0),
+            ON_ACCENT,
+        );
+    }
 }
 
 /// A bordered text input frame (search boxes).
@@ -1121,7 +1177,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
             rect,
             Rounding::ZERO,
             if hover { p.hover } else { p.sunken },
-            Stroke::new(1.0_f32, if hover { p.muted } else { p.line_strong }),
+            Stroke::new(1.0_f32, if hover { p.accent } else { p.line_strong }),
         );
     }
     let knob = Rect::from_min_size(

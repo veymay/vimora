@@ -101,14 +101,10 @@ pub struct TeacherApp {
     pending_assign: Vec<String>,
     /// A file dialog running on its own thread (backup, import).
     file_job: Option<std::sync::mpsc::Receiver<FileResult>>,
-    /// Last time the window was snapped back to its fixed size.
-    last_resize: Option<Instant>,
     /// A question waiting for the teacher's yes / no.
     pub(super) confirm: Option<Confirm>,
     /// Fullscreen as the teacher asked for it (the window manager's report lags behind).
     pub(super) fullscreen: bool,
-    /// A fullscreen switch is half done (see `toggle_fullscreen`).
-    fs_step: Option<Instant>,
     textures: HashMap<u64, (u64, TextureHandle)>,
     dialog: Option<Dialog>,
     viewer: Option<Viewer>,
@@ -188,10 +184,8 @@ impl TeacherApp {
             zoom_acc: 1.0,
             pending_assign: vec![],
             file_job: None,
-            last_resize: None,
             confirm: None,
             fullscreen: false,
-            fs_step: None,
             textures: HashMap::new(),
             dialog: None,
             viewer: None,
@@ -967,74 +961,30 @@ impl TeacherApp {
         }
     }
 
-    /// The window is either maximized / fullscreen or exactly [`crate::MIN_WINDOW`]: a
-    /// half-resized teacher would squeeze the navbar. Dragging an edge snaps back.
-    /// The only way to change the window's size: fullscreen on / off (F11 or the status bar).
+    /// Fullscreen on / off (F11 or the status bar).
     pub(super) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.fullscreen = !self.fullscreen;
-        if self.fullscreen {
-            // The cap off in the same step, then fullscreen straight from where the window is.
-            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(egui::vec2(
-                16384.0, 16384.0,
-            )));
-        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        // The size keeper waits until the window manager is done.
-        self.fs_step = Some(Instant::now());
         ctx.request_repaint();
     }
 
-    /// After a fullscreen change: let the size keeper work again once it settled; back from
-    /// fullscreen, the window returns to its fixed size.
-    fn finish_fullscreen(&mut self, ctx: &egui::Context) {
-        let Some(t) = self.fs_step else { return };
-        if t.elapsed() < Duration::from_millis(300) {
-            ctx.request_repaint_after(Duration::from_millis(50));
+    /// A window smaller than the usual size shows the whole interface scaled down, so nothing
+    /// is squeezed or cut off.
+    fn scale_to_window(&mut self, ctx: &egui::Context) {
+        let Some(size) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.size())) else {
             return;
+        };
+        let zoom = ctx.zoom_factor();
+        // The window in zoom-independent units.
+        let logical = size * zoom;
+        if logical.x < 100.0 || logical.y < 100.0 {
+            return; // minimized
         }
-        self.fs_step = None;
-        if !self.fullscreen {
-            // Back to the fixed size, capped again.
-            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(
-                crate::MIN_WINDOW.into(),
-            ));
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(crate::MIN_WINDOW.into()));
+        let fit = (logical.x / crate::MIN_WINDOW[0]).min(logical.y / crate::MIN_WINDOW[1]);
+        let want = crate::UI_SCALE * fit.clamp(crate::MIN_SCALE, 1.0);
+        if (want - zoom).abs() > 0.004 {
+            ctx.set_zoom_factor(want);
         }
-    }
-
-    fn keep_window_size(&mut self, ctx: &egui::Context) {
-        let (max, full, size) = ctx.input(|i| {
-            let v = i.viewport();
-            (
-                v.maximized.unwrap_or(false),
-                v.fullscreen.unwrap_or(false),
-                v.inner_rect.map(|r| r.size()),
-            )
-        });
-        let want = egui::Vec2::from(crate::MIN_WINDOW);
-        let Some(size) = size else { return };
-        if self.fullscreen || self.fs_step.is_some() {
-            return;
-        }
-        // The title bar's maximize button: the window keeps its fixed size, so "maximize" means
-        // fullscreen here (the navbar button and F11 do the same).
-        if max && !full {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
-            self.toggle_fullscreen(ctx);
-            return;
-        }
-        if max || full || (size - want).abs().max_elem() < 2.0 {
-            return;
-        }
-        if self
-            .last_resize
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(60))
-        {
-            ctx.request_repaint_after(Duration::from_millis(60));
-            return;
-        }
-        self.last_resize = Some(Instant::now());
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
     }
 
     /// Plays what the network thread queued (results, warnings, student alerts).
@@ -1374,7 +1324,10 @@ impl TeacherApp {
     }
 
     fn set_columns(&self, c: u32) {
-        self.cfg.write().unwrap().grid_columns = c.clamp(MIN_COLUMNS, MAX_COLUMNS);
+        let mut cfg = self.cfg.write().unwrap();
+        cfg.grid_columns = c.clamp(MIN_COLUMNS, MAX_COLUMNS);
+        // Kept at once: it must not come back after a restart or a cancelled settings dialog.
+        config::save(&cfg);
     }
 
     fn shadow_dialog(&self) -> Dialog {
@@ -1601,8 +1554,7 @@ impl eframe::App for TeacherApp {
         if self.now_frame == 20 && std::env::var_os("VIMORA_FULLSCREEN").is_some() {
             self.toggle_fullscreen(ctx);
         }
-        self.finish_fullscreen(ctx);
-        self.keep_window_size(ctx);
+        self.scale_to_window(ctx);
         self.play_sounds();
         self.snapshots(ctx);
         let want = self.wanted_theme(ctx);

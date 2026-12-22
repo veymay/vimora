@@ -886,9 +886,13 @@ async fn session(
     let mut net_misses = 0u32;
     let result: Result<()> = async {
         loop {
+            // One read for the whole wait: the tick below must not throw away a message that
+            // is half read (a screen frame), or the stream is garbage from then on.
+            let next = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd));
+            tokio::pin!(next);
             let read = loop {
                 tokio::select! {
-                    r = tokio::time::timeout(Duration::from_secs(15), read_msg(&mut rd)) => break r?,
+                    r = &mut next => break r?,
                     _ = kick.notified() => return Ok(()), // replaced by a newer session
                     // This computer's address is gone (another network): the session is dead.
                     _ = net_tick.tick() => {

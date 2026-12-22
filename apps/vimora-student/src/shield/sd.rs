@@ -200,6 +200,23 @@ pub fn split_exit(out: &str) -> (i32, String) {
     (code, rest.join("\n").trim().to_string())
 }
 
+/// `/list`: with the stored password, and — when that fails or prints nothing — without any
+/// (a Shadow Defender with no password may refuse an empty one).
+fn list() -> Result<String> {
+    let first = cmd(&["/list"]);
+    if first.as_ref().is_ok_and(|o| !o.trim().is_empty()) {
+        return first;
+    }
+    if let Some(tool) = find_tool() {
+        if let Ok((0, out)) = run_tool(&tool, &["/list".to_string()]) {
+            if !out.trim().is_empty() {
+                return Ok(out);
+            }
+        }
+    }
+    first
+}
+
 /// Runs CmdTool with the stored password. Returns what it printed (often nothing).
 fn cmd(args: &[&str]) -> Result<String> {
     let Some(tool) = find_tool() else {
@@ -237,7 +254,7 @@ impl Backend for ShadowDefender {
             };
         }
         let saved = read_state();
-        let listed = cmd(&["/list"]);
+        let listed = list();
         let raw = listed
             .as_ref()
             .map(|o| o.trim().to_string())
@@ -257,11 +274,18 @@ impl Backend for ShadowDefender {
             (false, "on-pending") => FreezeState::FreezePending,
             (false, _) => FreezeState::Thawed,
         };
+        // No answer and Vimora never switched it itself: the state is not known, and the
+        // teacher must not show it as "off". `[?]` marks that for the teacher.
+        let unknown = raw.is_empty() && saved.is_empty();
         // Say what the program answered, so a wrong guess is visible in the teacher.
         let note = match (&err, raw.is_empty()) {
             (Some(e), _) => Some(e.clone()),
             (None, true) => Some("Shadow Defender javob bermadi (holat taxminiy)".into()),
             (None, false) => Some(format!("Shadow Defender: {}", sh::tail(&raw, 3))),
+        };
+        let note = match (unknown, note) {
+            (true, Some(n)) => Some(format!("[?] {n}")),
+            (_, n) => n,
         };
         Probe {
             state,
